@@ -1,0 +1,105 @@
+name: Build foo_sosci (foobar2000 x86)
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SDK_VERSION: "2025-03-07"
+  SDK_SHA256: "ccda3c5840e66e0e28a7e4fe36407c4e78581aa30c40c362a188fcbaae799a3e"
+  WTL_VERSION: "10.1.0"
+jobs:
+  build-win32:
+    name: Build Release | Win32
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - name: Locate ATL headers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = (& $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property installationPath).Trim()
+          if (-not $vsPath) { throw "Visual Studio not found." }
+          $toolset = Get-ChildItem (Join-Path $vsPath "VC\Tools\MSVC") -Directory | Sort-Object { [version]$_.Name } -Descending | Where-Object { Test-Path (Join-Path $_.FullName "atlmfc\include\atlbase.h") } | Select-Object -First 1
+          if (-not $toolset) { throw "ATL headers not found." }
+          $atlInclude = Join-Path $toolset.FullName "atlmfc\include"
+          $atlLib = Join-Path $toolset.FullName "atlmfc\lib\x86"
+          "ATL_INCLUDE=$atlInclude" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          if (Test-Path $atlLib) { "ATL_LIB=$atlLib" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append }
+      - name: Download WTL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "wtl.$env:WTL_VERSION.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "wtl"
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/wtl/$env:WTL_VERSION/wtl.$env:WTL_VERSION.nupkg" -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
+          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $atlApp = Get-ChildItem $extract -Filter "atlapp.h" -Recurse | Select-Object -First 1
+          if (-not $atlApp) { throw "WTL package missing atlapp.h." }
+          "WTL_INCLUDE=$($atlApp.Directory.FullName)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Download and verify SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "foobar2000-sdk-$env:SDK_VERSION.7z"
+          $sdkDirectory = Join-Path $env:GITHUB_WORKSPACE "lib\foobar2000_sdk"
+          Invoke-WebRequest -Uri "https://www.foobar2000.org/downloads/SDK-$env:SDK_VERSION.7z" -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:SDK_SHA256) { throw "SDK checksum mismatch: $actual" }
+          $sevenZip = (Get-Command "7z.exe" -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip) { $sevenZip = "$env:ProgramFiles\7-Zip\7z.exe" }
+          Get-ChildItem $sdkDirectory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "PLACE_FOOBAR2000_SDK_HERE.txt" } | Remove-Item -Recurse -Force
+          New-Item -ItemType Directory -Path $sdkDirectory -Force | Out-Null
+          & $sevenZip x $archive "-o$sdkDirectory" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7-Zip extraction failed." }
+          $required = @("foobar2000\SDK\foobar2000_SDK.vcxproj","foobar2000\helpers\foobar2000_sdk_helpers.vcxproj","foobar2000\foobar2000_component_client\foobar2000_component_client.vcxproj","foobar2000\shared\shared-Win32.lib","pfc\pfc.vcxproj","libPPUI\libPPUI.vcxproj")
+          foreach ($relative in $required) { if (-not (Test-Path (Join-Path $sdkDirectory $relative))) { throw "SDK missing $relative" } }
+      - name: Build component
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:ATL_INCLUDE -or -not $env:WTL_INCLUDE) { throw "ATL/WTL setup incomplete." }
+          $env:INCLUDE = "$env:WTL_INCLUDE;$env:ATL_INCLUDE;$env:INCLUDE"
+          $env:CL = "/I`"$env:WTL_INCLUDE`" /I`"$env:ATL_INCLUDE`" $env:CL"
+          if ($env:ATL_LIB) { $env:LIB = "$env:ATL_LIB;$env:LIB" }
+          $solutionDir = (Get-Location).Path.TrimEnd('\') + '\'
+          msbuild .\foo_sosci.vcxproj /m /nologo /v:minimal /p:Configuration=Release /p:Platform=Win32 "/p:SolutionDir=$solutionDir" /p:WholeProgramOptimization=false /fl "/flp:logfile=msbuild.log;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package component
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dll = Join-Path $env:GITHUB_WORKSPACE "out\Release\foo_sosci.dll"
+          if (-not (Test-Path $dll)) { throw "Build did not produce foo_sosci.dll" }
+          $staging = Join-Path $env:GITHUB_WORKSPACE "package"
+          New-Item -ItemType Directory -Path $staging -Force | Out-Null
+          Copy-Item $dll $staging -Force
+          $zip = Join-Path $staging "foo_sosci.zip"
+          Compress-Archive -LiteralPath $dll -DestinationPath $zip -CompressionLevel Optimal -Force
+          Move-Item $zip (Join-Path $staging "foo_sosci.fb2k-component") -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foo_sosci-win32
+          path: |
+            package/foo_sosci.fb2k-component
+            package/foo_sosci.dll
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msbuild-log
+          path: msbuild.log
+          if-no-files-found: ignore

@@ -1,0 +1,1 @@
+The workflow downloads and verifies foobar2000 SDK 2025-03-07 into this directory before building.
