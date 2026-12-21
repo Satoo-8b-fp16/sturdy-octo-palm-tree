@@ -723,35 +723,55 @@ void Renderer::rasterize(float sx, float sy, float ex, float ey, float wS, float
         const int xEnd = std::min(m_w - 1, static_cast<int>(std::floor(sx + hi - 0.5f)));
         float* row = m_line.data() + (static_cast<size_t>(y) * m_w) * 3;
         const float* luma = m_screenG.data() + static_cast<size_t>(y) * m_w;
-        for (int x = xStart; x <= xEnd; ++x) {
-            const float rx = x + 0.5f - sx;
-            const float t = rx * ux + ty;
-            const float d = -rx * uy + dyv;
-            float B;
-            float w;
-            if (dot) {
-                B = dotNorm * std::exp(-(rx * rx + ry0 * ry0) * inv2s2);
-                w = wS;
-            } else {
-                if (t < -ext || t > len + ext || std::fabs(d) > ext) continue;
-                const float a = t * invS;
-                const float b = (len - t) * invS;
-                B = (erf_approx(a) + erf_approx(b)) * std::exp(-d * d * inv2s2) * invLen2;
-                const float s = (t + ext) / span;
-                w = wS + (wE - wS) * s;
-            }
-            const float k = B * corr * w * clampf(luma[x], 0.1f, 1.0f);
-            float* px = row + static_cast<size_t>(x) * 3;
-            if (vertexColour) {
-                const float s = dot ? 0.0f : clampf((t + ext) / span, 0.0f, 1.0f);
-                px[0] += k * (cS[0] + (cE[0] - cS[0]) * s);
-                px[1] += k * (cS[1] + (cE[1] - cS[1]) * s);
-                px[2] += k * (cS[2] + (cE[2] - cS[2]) * s);
-            } else {
+        if (dot) {
+            for (int x = xStart; x <= xEnd; ++x) {
+                const float rx = x + 0.5f - sx;
+                const float B = dotNorm * std::exp(-(rx * rx + ry0 * ry0) * inv2s2);
+                const float k = B * corr * wS * clampf(luma[x], 0.1f, 1.0f);
+                float* px = row + static_cast<size_t>(x) * 3;
                 px[0] += k * m_lineColour[0];
                 px[1] += k * m_lineColour[1];
                 px[2] += k * m_lineColour[2];
             }
+            continue;
+        }
+        // The cross-section exp(-d^2 / 2 sigma^2) is a Gaussian in x along the
+        // scanline (d is linear in x), so step it with two multiplies instead of
+        // calling exp for every pixel.
+        const float dd = -uy;                       // d += dd per pixel
+        const float rx0 = xStart + 0.5f - sx;
+        float d = -rx0 * uy + dyv;
+        float g = std::exp(-d * d * inv2s2);
+        float stepR = std::exp(-(2.0f * d * dd + dd * dd) * inv2s2);
+        const float stepQ = std::exp(-2.0f * dd * dd * inv2s2);
+        float t = rx0 * ux + ty;
+        for (int x = xStart; x <= xEnd; ++x) {
+            if (t >= -ext && t <= len + ext && std::fabs(d) <= ext) {
+                const float a = t * invS;
+                const float b = (len - t) * invS;
+                // erf is 1 (to 1e-5) beyond 3 sigma from either end.
+                const float ea = a > 3.0f ? 1.0f : erf_approx(a);
+                const float eb = b > 3.0f ? 1.0f : erf_approx(b);
+                const float B = (ea + eb) * g * invLen2;
+                const float sPos = (t + ext) / span;
+                const float w = wS + (wE - wS) * sPos;
+                const float k = B * corr * w * clampf(luma[x], 0.1f, 1.0f);
+                float* px = row + static_cast<size_t>(x) * 3;
+                if (vertexColour) {
+                    const float sc = clampf(sPos, 0.0f, 1.0f);
+                    px[0] += k * (cS[0] + (cE[0] - cS[0]) * sc);
+                    px[1] += k * (cS[1] + (cE[1] - cS[1]) * sc);
+                    px[2] += k * (cS[2] + (cE[2] - cS[2]) * sc);
+                } else {
+                    px[0] += k * m_lineColour[0];
+                    px[1] += k * m_lineColour[1];
+                    px[2] += k * m_lineColour[2];
+                }
+            }
+            g *= stepR;
+            stepR *= stepQ;
+            d += dd;
+            t += ux;
         }
     }
 }
@@ -791,20 +811,68 @@ void Renderer::draw_lines(double sampleRate) {
     };
     auto fadeFactor = [&](float scale) { return (1.0f - m_fade) + m_fade * scale; };
 
-    float cS[3], cE[3];
-    for (size_t i = 0; i + 1 < N; ++i) {
+    auto px = [&](size_t i) { return cx + m_xs[i] * k; };
+    auto py = [&](size_t i) { return cy - m_ys[i] * k; };
+    auto hasColour = [&](size_t i) { return wantRGB && !(m_rs[i] < 0.0f); };
+    auto edgeWeights = [&](size_t i, float& wS, float& wE) {
         const float sScale = s.shutterSync ? avgScale : static_cast<float>(i) / nEdges;
         const float eScale = s.shutterSync ? avgScale : static_cast<float>(i + 1) / nEdges;
-        const float wS = vertexBrightness(i) * w0 * fadeFactor(sScale);
-        const float wE = vertexBrightness(i + 1) * w0 * fadeFactor(eScale);
-        bool vc = false;
-        if (wantRGB && !(m_rs[i] < 0.0f) && !(m_rs[i + 1] < 0.0f)) {
-            vc = true;
-            cS[0] = clampf(m_rs[i], 0, 1); cS[1] = clampf(m_gs[i], 0, 1); cS[2] = clampf(m_bs[i], 0, 1);
-            cE[0] = clampf(m_rs[i + 1], 0, 1); cE[1] = clampf(m_gs[i + 1], 0, 1); cE[2] = clampf(m_bs[i + 1], 0, 1);
+        wS = vertexBrightness(i) * w0 * fadeFactor(sScale);
+        wE = vertexBrightness(i + 1) * w0 * fadeFactor(eScale);
+    };
+    // Vertices that may share one merged segment: same brightness and colour.
+    auto compatible = [&](size_t a, size_t c) {
+        if (wantZ && std::fabs(m_zs[a] - m_zs[c]) > 0.1f) return false;
+        if (wantRGB) {
+            if (hasColour(a) != hasColour(c)) return false;
+            if (hasColour(a) && (std::fabs(m_rs[a] - m_rs[c]) > 0.1f ||
+                                 std::fabs(m_gs[a] - m_gs[c]) > 0.1f ||
+                                 std::fabs(m_bs[a] - m_bs[c]) > 0.1f)) return false;
         }
-        rasterize(cx + m_xs[i] * k, cy - m_ys[i] * k, cx + m_xs[i + 1] * k, cy - m_ys[i + 1] * k,
-                  wS, wE, cS, cE, vc);
+        return true;
+    };
+
+    // A wide beam costs (segment length + 2 * extent) * 2 * extent pixels per
+    // segment, while the samples are only a pixel or two apart. Merging
+    // near-collinear neighbours into chords of about 2.5 sigma keeps the picture
+    // (a segment's energy depends on its weight only, the 1/length cancels) and
+    // makes high Focus cheap. Narrow beams are not merged at all.
+    const float minChord = 2.5f * m_sigmaE;
+
+    float cS[3], cE[3];
+    size_t a = 0;
+    while (a + 1 < N) {
+        size_t b = a + 1;
+        float wS, wE;
+        edgeWeights(a, wS, wE);
+        float wsum = 0.5f * (wS + wE);
+        float path = std::hypot(px(b) - px(a), py(b) - py(a));
+        while (b + 1 < N && std::hypot(px(b) - px(a), py(b) - py(a)) < minChord &&
+               compatible(a, b + 1)) {
+            const float newPath = path + std::hypot(px(b + 1) - px(b), py(b + 1) - py(b));
+            const float newChord = std::hypot(px(b + 1) - px(a), py(b + 1) - py(a));
+            if (newPath > 1.03f * newChord + 0.25f) break;
+            float eS, eE;
+            edgeWeights(b, eS, eE);
+            wsum += 0.5f * (eS + eE);
+            wE = eE;
+            path = newPath;
+            ++b;
+        }
+        if (b > a + 1) {
+            const float ends = 0.5f * (wS + wE);
+            const float gain = ends > 1e-20f ? wsum / ends : 0.0f;
+            wS *= gain;
+            wE *= gain;
+        }
+        bool vc = false;
+        if (hasColour(a) && hasColour(b)) {
+            vc = true;
+            cS[0] = clampf(m_rs[a], 0, 1); cS[1] = clampf(m_gs[a], 0, 1); cS[2] = clampf(m_bs[a], 0, 1);
+            cE[0] = clampf(m_rs[b], 0, 1); cE[1] = clampf(m_gs[b], 0, 1); cE[2] = clampf(m_bs[b], 0, 1);
+        }
+        rasterize(px(a), py(a), px(b), py(b), wS, wE, cS, cE, vc);
+        a = b;
     }
 }
 
