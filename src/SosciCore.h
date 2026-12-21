@@ -34,7 +34,9 @@ enum ScreenOverlay {
     kOverlayEmpty = 1,
     kOverlayGraticule = 2,
     kOverlaySmudged = 3,
-    kOverlaySmudgedGraticule = 4
+    kOverlaySmudgedGraticule = 4,
+    kOverlayReal = 5,          // photo of an oscilloscope; needs set_device_images()
+    kOverlayVectorDisplay = 6  // photo of a vector monitor with fisheye bulge
 };
 
 // Every user-visible option. Ranges are the ones used by sosci.
@@ -109,6 +111,13 @@ public:
     // Supplies the 256x256 8-bit smudge texture (sosci's noise.jpg).
     void set_smudge_texture(const uint8_t* gray, int width, int height);
 
+    // Images for the Real (kOverlayReal) and Vector display (kOverlayVectorDisplay)
+    // overlays: an 8-bit RGB screen photo and an 8-bit RGB reflection map, both
+    // top-down and square. The pointers must stay valid for the renderer's life.
+    // Without them those overlays fall back to the smudged graticule.
+    void set_device_images(int overlay, const uint8_t* screenRGB, int screenSize,
+                           const uint8_t* reflectionRGB, int reflectionSize);
+
     // Chooses the internal canvas for a window of the given size. The
     // longest side is capped by Settings::resolution.
     void resize(int clientWidth, int clientHeight);
@@ -131,6 +140,10 @@ public:
 private:
     void allocate();
     void rebuild_screen();
+    int effective_overlay() const;
+    bool realistic() const;
+    void device_transform(float& offX, float& offY, float& scale, float& fish) const;
+    void build_screen_glow();
     void build_graticule(std::vector<uint8_t>& mask);
 
     void prepare_samples(const float* const* ch, int nch, int n, double sr);
@@ -160,6 +173,15 @@ private:
     std::vector<float> m_tight, m_tightTmp, m_wide, m_wideTmp;
     // Screen texture channels and graticule mask (1 on grid lines).
     std::vector<float> m_screenR, m_screenG;
+    // Realistic overlays: blue channel, reflection map (canvas size), the
+    // screen-space glow haze (wide-glow size) and the screen luma as seen by the
+    // beam (canvas size, through the screen window transform).
+    std::vector<float> m_screenB, m_reflection, m_screenGlow, m_lumaMap;
+    struct DeviceImage {
+        const uint8_t* screen = nullptr;
+        const uint8_t* reflection = nullptr;
+        int screenSize = 0, reflectionSize = 0;
+    } m_device[2];  // [0] = Real, [1] = Vector display
     std::vector<uint8_t> m_grid;
     std::vector<uint8_t> m_smudge;
     int m_smudgeW = 0, m_smudgeH = 0;

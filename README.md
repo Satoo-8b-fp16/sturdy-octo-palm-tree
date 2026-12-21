@@ -20,6 +20,7 @@ The renderer follows `osci_gui/visualiser` step by step:
 | Sweep mode with trigger, goniometer, flips, left/right swap (with the flips: 90° rotations), scale and offset | `Renderer::prepare_samples` |
 | XY, XYZ (brightness) and XYRGB (colour) channel modes | `Settings::mode` |
 | Screen overlays: empty, graticule, smudged (sosci's own `noise.jpg`) | `Renderer::rebuild_screen` |
+| **Real** (oscilloscope photo) and **Vector display** (monitor photo, fisheye bulge): beam placed in the screen window, reflection map, screen-glow haze, device lit by Ambient | `Renderer::rebuild_screen`, `build_screen_glow`, `finish` |
 
 Everything runs on the CPU (no OpenGL needed): the renderer is plain portable C++ in
 `src/SosciCore.*`, drawn on a worker thread and blitted by the panel.
@@ -30,7 +31,13 @@ Everything runs on the CPU (no OpenGL needed): the renderer is plain portable C+
   internal resolution (default 512 px on the long side; selectable up to 1024).
 * Graticule: as in sosci, the grid lines slightly darken the ambient light, so they are only
   visible when Ambient is above 0.
-* Not ported: the "Real" and "Vector display" hardware overlays, the effects stack (smooth,
+* Real and Vector display use a square picture, as in sosci: the canvas is the largest square
+  that fits the panel and the rest of the panel is black. The pictures are osci-render's
+  `real.png`, `vector_display.png` and their reflection maps, embedded as raw RGB (screens
+  resampled to 1024x1024, reflections to 512x512). At Ambient 0 only the glow on the bezel
+  shows, so raise Ambient to see the device. The screen glow haze is computed at the wide-glow
+  resolution instead of 512 (it is very smooth).
+* Not ported: the effects stack (smooth,
   stereo, ...), the 3D/object/Lua/audio-file features of the full osci-render app, and the
   transparent window mode.
 * `foobar2000` delivers the audio that was *played*; channels beyond stereo are used for the

@@ -102,6 +102,10 @@
   <ItemGroup>
     <ResourceCompile Include="src\foo_sosci.rc" />
     <None Include="src\smudge_256.bin" />
+    <None Include="src\real_screen_1024.bin" />
+    <None Include="src\real_reflection_512.bin" />
+    <None Include="src\vector_display_screen_1024.bin" />
+    <None Include="src\vector_display_reflection_512.bin" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="lib\foobar2000_sdk\foobar2000\foobar2000_component_client\foobar2000_component_client.vcxproj">

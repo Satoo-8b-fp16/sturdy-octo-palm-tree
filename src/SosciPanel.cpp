@@ -317,11 +317,27 @@ void sosci_panel::OnPaint(CDCHandle)
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
 
-    if (m_paintW != width || m_paintH != height) {
+    // The Real and Vector display pictures are square: keep their shape and
+    // fill the rest of the panel with black. Other overlays follow the panel.
+    int destX = 0, destY = 0, destW = width, destH = height;
+    const double frameAspect = static_cast<double>(m_paintW) / m_paintH;
+    const double clientAspect = static_cast<double>(width) / height;
+    if (std::fabs(frameAspect / clientAspect - 1.0) > 0.02) {
+        if (frameAspect > clientAspect) {
+            destH = std::max(1, static_cast<int>(std::lround(width / frameAspect)));
+        } else {
+            destW = std::max(1, static_cast<int>(std::lround(height * frameAspect)));
+        }
+        destX = (width - destW) / 2;
+        destY = (height - destH) / 2;
+        FillRect(paintDC, &client, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+    }
+
+    if (m_paintW != destW || m_paintH != destH) {
         SetStretchBltMode(paintDC, HALFTONE);
         SetBrushOrgEx(paintDC, 0, 0, nullptr);
     }
-    StretchDIBits(paintDC, 0, 0, width, height, 0, 0, m_paintW, m_paintH,
+    StretchDIBits(paintDC, destX, destY, destW, destH, 0, 0, m_paintW, m_paintH,
                   m_paintBits.data(), &info, DIB_RGB_COLORS, SRCCOPY);
 }
 

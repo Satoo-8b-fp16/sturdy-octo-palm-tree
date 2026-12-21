@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "FrameWorker.h"
+#include "resource.h"
 
 FrameWorker::FrameWorker(HWND notify) : m_notify(notify) {
     m_thread = std::thread([this] { Run(); });
@@ -88,13 +89,27 @@ void FrameWorker::Run() {
     {
         // The smudge texture ships as an RCDATA resource (see foo_sosci.rc).
         HMODULE module = core_api::get_my_instance();
-        HRSRC res = FindResourceW(module, MAKEINTRESOURCEW(2001), RT_RCDATA);
-        if (res) {
+        auto loadResource = [module](int id, DWORD expectedSize) -> const uint8_t* {
+            HRSRC res = FindResourceW(module, MAKEINTRESOURCEW(id), RT_RCDATA);
+            if (!res) return nullptr;
             HGLOBAL mem = LoadResource(module, res);
             const DWORD size = SizeofResource(module, res);
             const void* data = mem ? LockResource(mem) : nullptr;
-            if (data && size == 256u * 256u) {
-                renderer.set_smudge_texture(static_cast<const uint8_t*>(data), 256, 256);
+            return data && size == expectedSize ? static_cast<const uint8_t*>(data) : nullptr;
+        };
+        if (const uint8_t* smudge = loadResource(IDR_SMUDGE, 256u * 256u)) {
+            renderer.set_smudge_texture(smudge, 256, 256);
+        }
+        // Real / Vector display pictures: raw RGB, screens 1024^2, reflections 512^2.
+        const DWORD screenBytes = 1024u * 1024u * 3u, reflectionBytes = 512u * 512u * 3u;
+        if (const uint8_t* screen = loadResource(IDR_REAL_SCREEN, screenBytes)) {
+            if (const uint8_t* refl = loadResource(IDR_REAL_REFLECTION, reflectionBytes)) {
+                renderer.set_device_images(sosci::kOverlayReal, screen, 1024, refl, 512);
+            }
+        }
+        if (const uint8_t* screen = loadResource(IDR_VECTOR_SCREEN, screenBytes)) {
+            if (const uint8_t* refl = loadResource(IDR_VECTOR_REFLECTION, reflectionBytes)) {
+                renderer.set_device_images(sosci::kOverlayVectorDisplay, screen, 1024, refl, 512);
             }
         }
     }

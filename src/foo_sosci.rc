@@ -17,3 +17,11 @@ END
 
 // 256x256 8-bit grayscale "smudged glass" texture from sosci (noise.jpg).
 IDR_SMUDGE RCDATA "smudge_256.bin"
+
+// Raw 8-bit RGB images of the "Real" and "Vector display" screen overlays
+// (osci-render's real.png, vector_display.png and their reflection maps),
+// resampled: screens 1024x1024, reflections 512x512.
+IDR_REAL_SCREEN       RCDATA "real_screen_1024.bin"
+IDR_REAL_REFLECTION   RCDATA "real_reflection_512.bin"
+IDR_VECTOR_SCREEN     RCDATA "vector_display_screen_1024.bin"
+IDR_VECTOR_REFLECTION RCDATA "vector_display_reflection_512.bin"

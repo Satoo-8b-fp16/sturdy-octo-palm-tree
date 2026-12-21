@@ -63,6 +63,28 @@ void hue_to_rgb(float hueDegrees, float out[3]) {
     }
 }
 
+// Bilinear lookup with a zero border, like GL_CLAMP_TO_BORDER. (tx, ty) are
+// texel coordinates (u * w - 0.5).
+inline void bilinear_border(const float* img, int w, int h, float tx, float ty, float out[3]) {
+    const float fx0 = std::floor(tx), fy0 = std::floor(ty);
+    const int x0 = static_cast<int>(fx0), y0 = static_cast<int>(fy0);
+    const float fx = tx - fx0, fy = ty - fy0;
+    float acc[3] = {0, 0, 0};
+    for (int j = 0; j < 2; ++j) {
+        const int yy = y0 + j;
+        if (yy < 0 || yy >= h) continue;
+        const float wy = j ? fy : 1.0f - fy;
+        for (int i = 0; i < 2; ++i) {
+            const int xx = x0 + i;
+            if (xx < 0 || xx >= w) continue;
+            const float wgt = wy * (i ? fx : 1.0f - fx);
+            const float* p = img + (static_cast<size_t>(yy) * w + xx) * 3;
+            acc[0] += wgt * p[0]; acc[1] += wgt * p[1]; acc[2] += wgt * p[2];
+        }
+    }
+    out[0] = acc[0]; out[1] = acc[1]; out[2] = acc[2];
+}
+
 // OutputFragmentShader.glsl hueShift(): rotate around the grey axis.
 void hue_shift(const float c[3], float shift, float out[3]) {
     const float k = 0.55735f;
@@ -170,7 +192,7 @@ void Settings::sanitize() {
     triggerSource = clampi(triggerSource, 0, 1);
     triggerSlope = clampi(triggerSlope, 0, 1);
     mode = clampi(mode, kModeXY, kModeXYRGB);
-    overlay = clampi(overlay, kOverlayEmpty, kOverlaySmudgedGraticule);
+    overlay = clampi(overlay, kOverlayEmpty, kOverlayVectorDisplay);
     resolution = clampi(resolution, 128, 1536);
 }
 
@@ -296,10 +318,51 @@ void Renderer::set_settings(const Settings& s) {
     const bool screenChanged = next.overlay != m_settings.overlay;
     m_settings = next;
     m_settingsDirty = true;
-    if (reallocate) {
+    if (reallocate || screenChanged) {
+        // The realistic overlays use a square canvas, so the size may change too.
         allocate();
-    } else if (screenChanged) {
         rebuild_screen();
+    }
+}
+
+void Renderer::set_device_images(int overlay, const uint8_t* screenRGB, int screenSize,
+                                 const uint8_t* reflectionRGB, int reflectionSize) {
+    if (overlay != kOverlayReal && overlay != kOverlayVectorDisplay) return;
+    if (!screenRGB || !reflectionRGB || screenSize <= 0 || reflectionSize <= 0) return;
+    DeviceImage& d = m_device[overlay == kOverlayReal ? 0 : 1];
+    d.screen = screenRGB;
+    d.screenSize = screenSize;
+    d.reflection = reflectionRGB;
+    d.reflectionSize = reflectionSize;
+    if (m_settings.overlay == overlay) {
+        allocate();
+        m_screenOverlay = 0;
+        rebuild_screen();
+        m_forceOutput = true;
+    }
+}
+
+int Renderer::effective_overlay() const {
+    const int ov = m_settings.overlay;
+    if (ov == kOverlayReal || ov == kOverlayVectorDisplay) {
+        const DeviceImage& d = m_device[ov == kOverlayReal ? 0 : 1];
+        return d.screen && d.reflection ? ov : kOverlaySmudgedGraticule;
+    }
+    return ov;
+}
+
+bool Renderer::realistic() const {
+    const int ov = effective_overlay();
+    return ov == kOverlayReal || ov == kOverlayVectorDisplay;
+}
+
+// Where the physical screen window sits (OsciVisualiserRenderer.h): the beam
+// canvas is shrunk by `scale` and moved by `off` to land inside the picture.
+void Renderer::device_transform(float& offX, float& offY, float& scale, float& fish) const {
+    if (effective_overlay() == kOverlayVectorDisplay) {
+        offX = 0.075f; offY = -0.045f; scale = 0.6f; fish = 0.5f;
+    } else {
+        offX = 0.02f; offY = -0.15f; scale = 0.6f; fish = 0.0f;
     }
 }
 
@@ -320,10 +383,14 @@ void Renderer::resize(int clientWidth, int clientHeight) {
 }
 
 void Renderer::allocate() {
-    const int longSide = std::max(m_clientW, m_clientH);
+    // Like sosci, the Real and Vector display pictures are square: the canvas
+    // is then the largest square that fits the window (the panel letterboxes it).
+    const int clientW = realistic() ? std::min(m_clientW, m_clientH) : m_clientW;
+    const int clientH = realistic() ? std::min(m_clientW, m_clientH) : m_clientH;
+    const int longSide = std::max(clientW, clientH);
     const float scale = std::min(1.0f, static_cast<float>(m_settings.resolution) / longSide);
-    const int w = std::max(16, static_cast<int>(std::lround(m_clientW * scale)));
-    const int h = std::max(16, static_cast<int>(std::lround(m_clientH * scale)));
+    const int w = std::max(16, static_cast<int>(std::lround(clientW * scale)));
+    const int h = std::max(16, static_cast<int>(std::lround(clientH * scale)));
     if (w == m_w && h == m_h && !m_line.empty()) return;
 
     m_w = w;
@@ -344,6 +411,7 @@ void Renderer::allocate() {
     m_tightTmp = m_tight;
     m_wide.assign(static_cast<size_t>(m_ww) * m_wh * 3, 0.0f);
     m_wideTmp = m_wide;
+    m_screenGlow.clear();
 
     m_screenOverlay = 0;
     rebuild_screen();
@@ -428,7 +496,7 @@ void Renderer::build_graticule(std::vector<uint8_t>& mask) {
 }
 
 void Renderer::rebuild_screen() {
-    const int overlay = m_settings.overlay;
+    const int overlay = effective_overlay();
     if (m_screenOverlay == overlay && m_screenW == m_w && m_screenH == m_h &&
         !m_screenR.empty()) {
         return;
@@ -437,6 +505,81 @@ void Renderer::rebuild_screen() {
     m_screenW = m_w;
     m_screenH = m_h;
     const size_t count = static_cast<size_t>(m_w) * m_h;
+    m_screenB.clear();
+    m_reflection.clear();
+    m_lumaMap.clear();
+
+    if (realistic()) {
+        const DeviceImage& dev = m_device[effective_overlay() == kOverlayReal ? 0 : 1];
+        // Fit an 8-bit RGB picture to the canvas (area average down, bilinear up).
+        auto fit = [&](const uint8_t* src, int n, std::vector<float>& dst) {
+            std::vector<float> f(static_cast<size_t>(n) * n * 3);
+            for (size_t i = 0; i < f.size(); ++i) f[i] = src[i] * (1.0f / 255.0f);
+            if (m_w <= n && m_h <= n) {
+                resize_area(f, n, n, dst, m_w, m_h);
+            } else {
+                dst.assign(count * 3, 0.0f);
+                for (int y = 0; y < m_h; ++y) {
+                    for (int x = 0; x < m_w; ++x) {
+                        float px[3];
+                        const float tx = (x + 0.5f) / m_w * n - 0.5f, ty = (y + 0.5f) / m_h * n - 0.5f;
+                        bilinear_border(f.data(), n, n, clampf(tx, 0.0f, n - 1.0f), clampf(ty, 0.0f, n - 1.0f), px);
+                        float* o = &dst[(static_cast<size_t>(y) * m_w + x) * 3];
+                        o[0] = px[0]; o[1] = px[1]; o[2] = px[2];
+                    }
+                }
+            }
+        };
+        std::vector<float> screen, refl;
+        fit(dev.screen, dev.screenSize, screen);
+        fit(dev.reflection, dev.reflectionSize, refl);
+        m_screenR.resize(count);
+        m_screenG.resize(count);
+        m_screenB.resize(count);
+        for (size_t i = 0; i < count; ++i) {
+            m_screenR[i] = screen[i * 3];
+            m_screenG[i] = screen[i * 3 + 1];
+            m_screenB[i] = screen[i * 3 + 2];
+        }
+        m_reflection = std::move(refl);
+        m_grid.assign(count, 0);
+
+        // The beam shader (LineFragmentShader) multiplies the beam by the screen
+        // luma found where this canvas pixel ends up on the device: fisheye
+        // first, then the screen window transform.
+        float offX, offY, sc, fish;
+        device_transform(offX, offY, sc, fish);
+        m_lumaMap.resize(count);
+        for (int y = 0; y < m_h; ++y) {
+            for (int x = 0; x < m_w; ++x) {
+                float dx = (x + 0.5f) / m_w - 0.5f;
+                float dy = (1.0f - (y + 0.5f) / m_h) - 0.5f;
+                const float k = 1.0f - fish * (dx * dx + dy * dy);
+                dx *= k;
+                dy *= k;
+                const float u = (dx - offX) * sc + 0.5f;
+                const float v = (dy - offY) * sc + 0.5f;
+                // Screen picture is top-down; v is bottom-up.
+                const float tx = u * m_w - 0.5f, ty = (1.0f - v) * m_h - 0.5f;
+                const float fx0 = std::floor(tx), fy0 = std::floor(ty);
+                const int x0 = static_cast<int>(fx0), y0 = static_cast<int>(fy0);
+                const float fx = tx - fx0, fy = ty - fy0;
+                float acc = 0.0f;  // zero border
+                for (int j = 0; j < 2; ++j) {
+                    const int yy = y0 + j;
+                    if (yy < 0 || yy >= m_h) continue;
+                    for (int i = 0; i < 2; ++i) {
+                        const int xx = x0 + i;
+                        if (xx < 0 || xx >= m_w) continue;
+                        acc += (j ? fy : 1.0f - fy) * (i ? fx : 1.0f - fx) *
+                               m_screenG[static_cast<size_t>(yy) * m_w + xx];
+                    }
+                }
+                m_lumaMap[static_cast<size_t>(y) * m_w + x] = acc;
+            }
+        }
+        return;
+    }
     const float baseGrey = 136.0f / 255.0f;  // sosci's empty.jpg is a flat 136/255
     m_screenR.assign(count, baseGrey);
     m_screenG.assign(count, baseGrey);
@@ -728,7 +871,7 @@ void Renderer::rasterize(float sx, float sy, float ex, float ey, float wS, float
         const int xStart = std::max(0, static_cast<int>(std::ceil(sx + lo - 0.5f)));
         const int xEnd = std::min(m_w - 1, static_cast<int>(std::floor(sx + hi - 0.5f)));
         float* row = m_line.data() + (static_cast<size_t>(y) * m_w) * 3;
-        const float* luma = m_screenG.data() + static_cast<size_t>(y) * m_w;
+        const float* luma = (m_lumaMap.empty() ? m_screenG.data() : m_lumaMap.data()) + static_cast<size_t>(y) * m_w;
         if (dot) {
             for (int x = xStart; x <= xEnd; ++x) {
                 const float rx = x + 0.5f - sx;
@@ -990,6 +1133,13 @@ void Renderer::finish() {
     gaussian_blur(m_wide, m_wideTmp, m_ww, m_wh, 5.67f * m_ww / 128.0f,
                   std::max(4, static_cast<int>(std::ceil(32.0f * m_ww / 128.0f)))); }
 
+    const bool real = realistic();
+    float offX = 0, offY = 0, devScale = 1, fish = 0;
+    if (real) {
+        device_transform(offX, offY, devScale, fish);
+        build_screen_glow();
+    }
+
     PROF(5);
     const float uGlow = s.glow * 3.0f;
     const float glowAmt = 1.75f * std::pow(uGlow, 1.5f);
@@ -1060,8 +1210,32 @@ void Renderer::finish() {
             const size_t idx = static_cast<size_t>(y) * m_w + x;
             const float* line = &m_line[idx * 3];
             float tight[3], wide[3];
-            sample(m_tight, m_tw, txT[static_cast<size_t>(x)], tyT[static_cast<size_t>(y)], tight);
-            sample(m_wide, m_ww, txW[static_cast<size_t>(x)], tyW[static_cast<size_t>(y)], wide);
+            float lineReal[3];
+            if (real) {
+                // OutputFragmentShader.glsl: map this screen pixel to the beam
+                // canvas (scale, offset, fisheye bulge), then sample the textures.
+                const float su = (x + 0.5f) / m_w, sv = 1.0f - (y + 0.5f) / m_h;
+                float px = (su - 0.5f) / devScale + offX;
+                float py = (sv - 0.5f) / devScale + offY;
+                const float bulge = 1.0f + fish * (px * px + py * py);
+                px *= bulge;
+                py *= bulge;
+                const float lu = px + 0.5f, lv = py + 0.5f;
+                bilinear_border(m_line.data(), m_w, m_h, lu * m_w - 0.5f, (1.0f - lv) * m_h - 0.5f, lineReal);
+                bilinear_border(m_tight.data(), m_tw, m_th, lu * m_tw - 0.5f, (1.0f - lv) * m_th - 0.5f, tight);
+                bilinear_border(m_wide.data(), m_ww, m_wh, lu * m_ww - 0.5f, (1.0f - lv) * m_wh - 0.5f, wide);
+                // Light the device's own glass: screen glow haze times reflection map.
+                float haze[3];
+                bilinear_border(m_screenGlow.data(), m_ww, m_wh, su * m_ww - 0.5f, (1.0f - sv) * m_wh - 0.5f, haze);
+                const float amb = std::max(1.0f - 0.5f * s.ambient, 0.0f);
+                for (int k = 0; k < 3; ++k) {
+                    wide[k] += std::max(haze[k] * m_reflection[idx * 3 + k] * amb, 0.0f);
+                }
+                line = lineReal;
+            } else {
+                sample(m_tight, m_tw, txT[static_cast<size_t>(x)], tyT[static_cast<size_t>(y)], tight);
+                sample(m_wide, m_ww, txW[static_cast<size_t>(x)], tyW[static_cast<size_t>(y)], wide);
+            }
             const float sr = m_screenR[idx], sg = m_screenG[idx];
             const float scatterScalar = 0.3f * (2.0f + 1.0f * sg + 0.5f * sr);
             const float screenFactor = clampf(sr * 4.0f, 0.1f, 1.0f);
@@ -1089,7 +1263,15 @@ void Renderer::finish() {
                 }
                 desaturate(col, 1.0f - lineSat);
             }
-            if (ambient > 0.0f) {
+            if (ambient > 0.0f && real) {
+                // Real screens: the ambient light shows the device picture itself.
+                float scr[3] = {m_screenR[idx], m_screenG[idx], m_screenB[idx]};
+                float shifted[3];
+                hue_shift(scr, s.screenHue / 360.0f, shifted);
+                for (int k = 0; k < 3; ++k) shifted[k] *= ambient;
+                desaturate(shifted, 1.0f - s.screenSaturation);
+                for (int k = 0; k < 3; ++k) col[k] += shifted[k];
+            } else if (ambient > 0.0f) {
                 const float gridMask = m_grid[idx] ? 1.0f : 0.0f;
                 const float ambientMask = 0.15f + 0.85f * clampf(sg, 0.0f, 1.0f);
                 const float masked = ambientMask * (1.0f - 0.15f * gridMask);
@@ -1107,6 +1289,38 @@ void Renderer::finish() {
             m_out[idx] = 0xFF000000u | (r << 16) | (g << 8) | b;
         }
     }
+    });
+}
+
+// GlowFragmentShader.glsl: a haze over the whole device made of five scaled
+// copies of the wide glow, strongest in the middle. Stored at the wide-glow size
+// (it is very smooth), top-down, aligned with the screen picture.
+void Renderer::build_screen_glow() {
+    float offX, offY, sc, fish;
+    device_transform(offX, offY, sc, fish);
+    m_screenGlow.assign(static_cast<size_t>(m_ww) * m_wh * 3, 0.0f);
+    static const float kScale[5] = {0.875f, 1.125f, 1.375f, 1.625f, 1.875f};
+    parallel_rows(m_wh, [&](int ya, int yb) {
+        for (int gy = ya; gy < yb; ++gy) {
+            for (int gx = 0; gx < m_ww; ++gx) {
+                const float su = (gx + 0.5f) / m_ww, sv = 1.0f - (gy + 0.5f) / m_wh;
+                const float cx = (su - 0.5f) / sc + offX;  // texCoord - 0.5
+                const float cy = (sv - 0.5f) / sc + offY;
+                const float decay = 1.0f - (cx * cx + cy * cy);
+                const float d2 = decay * decay;
+                const float wgt = 3.0f * d2 * d2;
+                float sum[3] = {0, 0, 0};
+                for (float s : kScale) {
+                    const float pu = cx / s + 0.5f, pv = cy / s + 0.5f;
+                    float t[3];
+                    bilinear_border(m_wide.data(), m_ww, m_wh, pu * m_ww - 0.5f,
+                                    (1.0f - pv) * m_wh - 0.5f, t);
+                    sum[0] += t[0]; sum[1] += t[1]; sum[2] += t[2];
+                }
+                float* o = &m_screenGlow[(static_cast<size_t>(gy) * m_ww + gx) * 3];
+                o[0] = sum[0] * wgt; o[1] = sum[1] * wgt; o[2] = sum[2] * wgt;
+            }
+        }
     });
 }
 

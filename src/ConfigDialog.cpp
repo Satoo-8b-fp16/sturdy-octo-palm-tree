@@ -90,7 +90,8 @@ void CConfigDialog::BuildParams()
           {L"XY", L"XYZ (channel 3 = brightness)", L"XYRGB (channels 4-6 = colour)"},
           [](const S& s) { return static_cast<double>(s.mode - 1); },
           [](S& s, double v) { s.mode = static_cast<int>(v) + 1; });
-    combo(L"Screen overlay", 0, {L"Empty", L"Graticule", L"Smudged", L"Smudged graticule"},
+    combo(L"Screen overlay", 0, {L"Empty", L"Graticule", L"Smudged", L"Smudged graticule",
+           L"Real (oscilloscope)", L"Vector display"},
           [](const S& s) { return static_cast<double>(s.overlay - 1); },
           [](S& s, double v) { s.overlay = static_cast<int>(v) + 1; });
     combo(L"Render size (px)", 0, {L"256", L"384", L"512", L"768", L"1024"},

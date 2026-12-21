@@ -7,7 +7,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <vector>
 
 using namespace sosci;
 
@@ -182,6 +184,92 @@ int main() {
             }
         // Wide ellipse stays wide in the plain render and becomes tall when swapped.
         CHECK(tot > 1000.0 && err / tot < 0.05, "swap mirrors the image (err %.4f)", err / tot);
+    }
+
+    // --- Real and Vector display overlays ---------------------------------
+    {
+        auto slurp = [](const char* path) {
+            std::vector<uint8_t> v;
+            if (FILE* f = std::fopen(path, "rb")) {
+                std::fseek(f, 0, SEEK_END);
+                const long n = std::ftell(f);
+                std::fseek(f, 0, SEEK_SET);
+                v.resize(static_cast<size_t>(n));
+                if (std::fread(v.data(), 1, v.size(), f) != v.size()) v.clear();
+                std::fclose(f);
+            }
+            return v;
+        };
+        const auto realScreen = slurp("../src/real_screen_1024.bin");
+        const auto realRefl = slurp("../src/real_reflection_512.bin");
+        const auto vdScreen = slurp("../src/vector_display_screen_1024.bin");
+        const auto vdRefl = slurp("../src/vector_display_reflection_512.bin");
+        CHECK(realScreen.size() == 1024u * 1024 * 3 && realRefl.size() == 512u * 512 * 3 &&
+                  vdScreen.size() == 1024u * 1024 * 3 && vdRefl.size() == 512u * 512 * 3,
+              "device images have the expected sizes");
+
+        Settings st;
+        st.overlay = 99;
+        st.sanitize();
+        CHECK(st.overlay == kOverlayVectorDisplay, "overlay clamps to the last one");
+        st.overlay = kOverlayReal;
+        const auto blob = st.serialize();
+        Settings back;
+        CHECK(Settings::deserialize(blob.data(), blob.size(), back) && back.overlay == kOverlayReal, "overlay round trip");
+
+        auto run = [&](int overlay, float ambient, bool withImages, int cw, int ch, int& outW, int& outH) {
+            auto r = std::make_unique<Renderer>();
+            if (withImages) {
+                r->set_device_images(kOverlayReal, realScreen.data(), 1024, realRefl.data(), 512);
+                r->set_device_images(kOverlayVectorDisplay, vdScreen.data(), 1024, vdRefl.data(), 512);
+            }
+            Settings s;
+            s.overlay = overlay;
+            s.ambient = ambient;
+            r->set_settings(s);
+            r->resize(cw, ch);
+            const int n = 800;
+            std::vector<float> L(static_cast<size_t>(n)), R(static_cast<size_t>(n));
+            for (int f = 0; f < 30; ++f) {
+                for (int i = 0; i < n; ++i) {
+                    const double p = 2 * 3.14159265 * (i % 400) / 400.0;
+                    L[static_cast<size_t>(i)] = static_cast<float>(0.7 * std::cos(p));
+                    R[static_cast<size_t>(i)] = static_cast<float>(0.7 * std::sin(p * 2));
+                }
+                const float* chn[2] = {L.data(), R.data()};
+                r->render(chn, 2, n, 48000.0, 1.0 / 60.0);
+            }
+            outW = r->width();
+            outH = r->height();
+            return r;
+        };
+
+        int w = 0, h = 0;
+        // Without the pictures the overlays fall back to the smudged graticule (window-shaped).
+        run(kOverlayReal, 1.0f, false, 640, 360, w, h);
+        CHECK(w > h, "Real without images keeps the window shape (%dx%d)", w, h);
+
+        for (int overlay : {static_cast<int>(kOverlayReal), static_cast<int>(kOverlayVectorDisplay)}) {
+            auto dark = run(overlay, 0.0f, true, 640, 360, w, h);
+            CHECK(w == h && w >= 300, "overlay %d canvas is square (%dx%d)", overlay, w, h);
+            auto lit = run(overlay, 1.5f, true, 640, 360, w, h);
+            // Mean brightness of the outer frame band and of the screen window centre.
+            auto region = [&](const Renderer& r, int x0, int y0, int x1, int y1, bool greenOnly) {
+                double sum = 0;
+                for (int y = y0 * h / 100; y < y1 * h / 100; ++y)
+                    for (int x = x0 * w / 100; x < x1 * w / 100; ++x) {
+                        const uint32_t p = r.pixels()[y * w + x];
+                        sum += greenOnly ? ((p >> 8) & 255) : ((((p >> 16) & 255) + ((p >> 8) & 255) + (p & 255)) / 3.0);
+                    }
+                return sum / (((x1 - x0) * w / 100.0) * ((y1 - y0) * h / 100.0));
+            };
+            const double beamDark = region(*dark, 30, 25, 70, 65, true);
+            const double cornerDark = region(*dark, 0, 0, 8, 8, false);
+            const double cornerLit = region(*lit, 0, 0, 8, 8, false);
+            CHECK(beamDark > 8.0, "overlay %d: beam visible in the screen window (%.1f)", overlay, beamDark);
+            CHECK(cornerLit > cornerDark + 8.0, "overlay %d: ambient light shows the device (%.1f vs %.1f)",
+                  overlay, cornerLit, cornerDark);
+        }
     }
 
     // --- Upsampler: DC preserved, smooth sine reconstructed -------------
