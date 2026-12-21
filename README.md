@@ -17,7 +17,7 @@ The renderer follows `osci_gui/visualiser` step by step:
 | Persistence and afterglow fade (`AfterglowFragmentShader`) | `Renderer::fade` |
 | Tight and wide glow blurs | `Renderer::finish` |
 | Output pass: tone map, overexposure, line saturation, ambient light, noise | `Renderer::finish` |
-| Sweep mode with trigger, goniometer, flips, scale and offset | `Renderer::prepare_samples` |
+| Sweep mode with trigger, goniometer, flips, left/right swap (with the flips: 90° rotations), scale and offset | `Renderer::prepare_samples` |
 | XY, XYZ (brightness) and XYRGB (colour) channel modes | `Settings::mode` |
 | Screen overlays: empty, graticule, smudged (sosci's own `noise.jpg`) | `Renderer::rebuild_screen` |
 

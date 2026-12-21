@@ -127,10 +127,61 @@ int main() {
                   b.mode == kModeXYZ && b.resolution == 768 && b.triggerSlope == 1, "round trip values");
         Settings c;
         CHECK(!Settings::deserialize(blob.data(), 3, c), "short blob rejected");
+        // swapChannels round trips, and a blob from before it existed (11 ints) still loads.
+        Settings sw;
+        sw.swapChannels = true;
+        const auto swBlob = sw.serialize();
+        Settings swBack;
+        CHECK(Settings::deserialize(swBlob.data(), swBlob.size(), swBack) && swBack.swapChannels, "swap round trip");
+        // Rebuild an old-style blob: same header, 18 floats, then 11 ints.
+        {
+            std::vector<uint8_t> old(blob.begin(), blob.end() - 4);
+            const size_t intsAt = 4 + 4 + 18 * 4;       // version, float count, floats
+            old[intsAt] = 11;                           // int count (little endian)
+            Settings o;
+            o.swapChannels = true;                      // must be reset to the default
+            CHECK(Settings::deserialize(old.data(), old.size(), o), "old blob loads");
+            CHECK(!o.swapChannels && o.persistence == 2.25f && o.resolution == 768, "old blob values");
+        }
         Settings d;
         d.intensity = 1e9f; d.focus = -5; d.mode = 77;
         d.sanitize();
         CHECK(d.intensity == 50.0f && d.focus == 0.3f && d.mode == kModeXYRGB, "sanitize");
+    }
+
+    // --- Swapping the channels mirrors the picture across the anti-diagonal (screen Y points down) ------
+    {
+        auto render_ellipse = [](bool swap) {
+            Settings s;
+            s.swapChannels = swap;
+            s.glow = 0.0f;
+            Renderer r;
+            r.set_settings(s);
+            r.resize(256, 256);
+            const int n = 800;
+            std::vector<float> L(n), R(n);
+            for (int f = 0; f < 20; ++f) {
+                for (int i = 0; i < n; ++i) {
+                    const double p = 2 * 3.14159265 * (i % 400) / 400.0;
+                    L[static_cast<size_t>(i)] = static_cast<float>(0.8 * std::cos(p));   // wide in X
+                    R[static_cast<size_t>(i)] = static_cast<float>(0.3 * std::sin(p));   // low in Y
+                }
+                const float* ch[2] = {L.data(), R.data()};
+                r.render(ch, 2, n, 48000.0, 1.0 / 60.0);
+            }
+            std::vector<double> img(256 * 256);
+            for (int i = 0; i < 256 * 256; ++i) img[static_cast<size_t>(i)] = (r.pixels()[i] >> 8) & 255;
+            return img;
+        };
+        const auto a = render_ellipse(false), b = render_ellipse(true);
+        double err = 0, tot = 0;
+        for (int y = 0; y < 256; ++y)
+            for (int x = 0; x < 256; ++x) {
+                err += std::fabs(a[static_cast<size_t>(y) * 256 + x] - b[static_cast<size_t>(255 - x) * 256 + (255 - y)]);
+                tot += a[static_cast<size_t>(y) * 256 + x];
+            }
+        // Wide ellipse stays wide in the plain render and becomes tall when swapped.
+        CHECK(tot > 1000.0 && err / tot < 0.05, "swap mirrors the image (err %.4f)", err / tot);
     }
 
     // --- Upsampler: DC preserved, smooth sine reconstructed -------------

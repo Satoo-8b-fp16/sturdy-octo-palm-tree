@@ -16,6 +16,7 @@ namespace {
     constexpr UINT kMenuGoniometer = 2;
     constexpr UINT kMenuUpsample = 3;
     constexpr UINT kMenuConfigure = 4;
+    constexpr UINT kMenuSwap = 5;
 }
 
 sosci_panel::sosci_panel(
@@ -258,6 +259,8 @@ void sosci_panel::OnContextMenu(CWindow, CPoint point)
     AppendMenuW(menu, MF_STRING | (m_settings.sweep ? MF_CHECKED : 0), kMenuSweep, L"Sweep mode");
     AppendMenuW(menu, MF_STRING | (m_settings.goniometer ? MF_CHECKED : 0), kMenuGoniometer,
                 L"Goniometer (45\u00B0 rotation)");
+    AppendMenuW(menu, MF_STRING | (m_settings.swapChannels ? MF_CHECKED : 0), kMenuSwap,
+                L"Swap left/right channels");
     AppendMenuW(menu, MF_STRING | (m_settings.upsample ? MF_CHECKED : 0), kMenuUpsample,
                 L"Upsample (smooth lines)");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -273,6 +276,9 @@ void sosci_panel::OnContextMenu(CWindow, CPoint point)
         ApplySettings(updated);
     } else if (command == static_cast<int>(kMenuGoniometer)) {
         updated.goniometer = !updated.goniometer;
+        ApplySettings(updated);
+    } else if (command == static_cast<int>(kMenuSwap)) {
+        updated.swapChannels = !updated.swapChannels;
         ApplySettings(updated);
     } else if (command == static_cast<int>(kMenuUpsample)) {
         updated.upsample = !updated.upsample;

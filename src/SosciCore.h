@@ -66,6 +66,7 @@ struct Settings {
     bool upsample = true;
     bool flipH = false;
     bool flipV = false;
+    bool swapChannels = false;   // X <- right, Y <- left (with the flips: 90 degree turns)
     bool goniometer = false;
     bool shutterSync = false;
     int mode = kModeXY;

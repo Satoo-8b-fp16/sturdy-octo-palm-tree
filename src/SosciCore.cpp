@@ -1,6 +1,7 @@
 #include "SosciCore.h"
 
 #include <cstring>
+#include <utility>
 #include <thread>
 #ifdef SOSCI_PROFILE
 #include <chrono>
@@ -182,7 +183,8 @@ std::vector<uint8_t> Settings::serialize() const {
     w.U32(static_cast<uint32_t>(sizeof(floats) / sizeof(floats[0])));
     for (float f : floats) w.F32(f);
     const int ints[] = {triggerSource, triggerSlope, mode, overlay, resolution,
-                        sweep, upsample, flipH, flipV, goniometer, shutterSync};
+                        sweep, upsample, flipH, flipV, goniometer, shutterSync,
+                        swapChannels};
     w.U32(static_cast<uint32_t>(sizeof(ints) / sizeof(ints[0])));
     for (int i : ints) w.I32(i);
     return w.bytes;
@@ -202,13 +204,15 @@ bool Settings::deserialize(const void* data, size_t size, Settings& out) {
         const float v = r.F32();
         if (i < sizeof(floats) / sizeof(floats[0])) *floats[i] = v;
     }
-    int ints[11] = {s.triggerSource, s.triggerSlope, s.mode, s.overlay, s.resolution,
-                    s.sweep, s.upsample, s.flipH, s.flipV, s.goniometer, s.shutterSync};
+    // Older blobs have 11 ints; the ones they lack keep their defaults.
+    int ints[12] = {s.triggerSource, s.triggerSlope, s.mode, s.overlay, s.resolution,
+                    s.sweep, s.upsample, s.flipH, s.flipV, s.goniometer, s.shutterSync,
+                    s.swapChannels};
     const uint32_t ni = r.U32();
     if (ni > 64) return false;
     for (uint32_t i = 0; i < ni; ++i) {
         const int v = r.I32();
-        if (i < 11) ints[i] = v;
+        if (i < 12) ints[i] = v;
     }
     if (!r.ok) return false;
     s.triggerSource = ints[0];
@@ -222,6 +226,7 @@ bool Settings::deserialize(const void* data, size_t size, Settings& out) {
     s.flipV = ints[8] != 0;
     s.goniometer = ints[9] != 0;
     s.shutterSync = ints[10] != 0;
+    s.swapChannels = ints[11] != 0;
     s.sanitize();
     out = s;
     return true;
@@ -517,6 +522,7 @@ void Renderer::prepare_samples(const float* const* ch, int nch, int n, double sr
     for (int i = 0; i < n; ++i) {
         float x = (nch > 0 && ch[0]) ? sanitise_sample(ch[0][i]) : 0.0f;
         float y = (nch > 1 && ch[1]) ? sanitise_sample(ch[1][i]) : x;
+        if (s.swapChannels) std::swap(x, y);
         Z[i] = (nch > 2 && ch[2]) ? sanitise_sample(ch[2][i]) : 1.0f;
         R[i] = (nch > 3 && ch[3]) ? sanitise_sample(ch[3][i]) : -1.0f;
         G[i] = (nch > 4 && ch[4]) ? sanitise_sample(ch[4][i]) : -1.0f;

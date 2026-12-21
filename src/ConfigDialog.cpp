@@ -109,6 +109,7 @@ void CConfigDialog::BuildParams()
     FSLIDER(L"X offset", 1, -1.0, 1.0, 2, xOffset);
     FSLIDER(L"Y offset", 1, -1.0, 1.0, 2, yOffset);
     BCHECK(L"Upsample (6x Lanczos, smooth lines)", 1, upsample);
+    BCHECK(L"Swap left/right channels (X <-> Y)", 1, swapChannels);
     BCHECK(L"Flip horizontally", 1, flipH);
     BCHECK(L"Flip vertically", 1, flipV);
     BCHECK(L"Goniometer (45 degree rotation)", 1, goniometer);
