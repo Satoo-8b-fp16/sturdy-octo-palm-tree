@@ -1,0 +1,9 @@
+Download the official foobar2000 SDK archive and extract its contents into this directory.
+The project expects folders such as:
+  foobar2000/SDK
+  foobar2000/helpers
+  foobar2000/foobar2000_component_client
+  foobar2000/shared
+  pfc
+
+Recommended SDK baseline for foobar2000 v2.24.1 x86: 2025-03-07.

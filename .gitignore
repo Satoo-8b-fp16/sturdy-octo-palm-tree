@@ -1,0 +1,16 @@
+# Do not commit the extracted foobar2000 SDK or Visual Studio outputs.
+lib/foobar2000_sdk/*
+!lib/foobar2000_sdk/PLACE_FOOBAR2000_SDK_HERE.txt
+.vs/
+out/
+int/
+Debug/
+Release/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.pch
+*.dll
+*.fb2k-component

@@ -1,0 +1,19 @@
+#include <windows.h>
+#include "resource.h"
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+// The controls are created in code (ConfigDialog.cpp); only the frame and
+// the three buttons live here.
+IDD_CONFIG DIALOGEX 0, 0, 400, 300
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "sosci Oscilloscope - Settings"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    DEFPUSHBUTTON   "OK", IDOK, 230, 280, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 284, 280, 50, 14
+    PUSHBUTTON      "Defaults", IDC_RESET, 338, 280, 50, 14
+END
+
+// 256x256 8-bit grayscale "smudged glass" texture from sosci (noise.jpg).
+IDR_SMUDGE RCDATA "smudge_256.bin"

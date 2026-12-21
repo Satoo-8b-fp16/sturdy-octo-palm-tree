@@ -1,0 +1,242 @@
+// Native test for SosciCore: renders a few scenes to PPM files and checks
+// basic invariants. Build with tests/run_core_test.sh.
+
+#include "../src/SosciCore.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+using namespace sosci;
+
+static int g_failures = 0;
+#define CHECK(cond, ...)                                  \
+    do {                                                  \
+        if (!(cond)) {                                    \
+            ++g_failures;                                 \
+            std::printf("FAIL %s:%d: ", __FILE__, __LINE__); \
+            std::printf(__VA_ARGS__);                     \
+            std::printf("\n");                            \
+        }                                                 \
+    } while (0)
+
+static void write_ppm(const Renderer& r, const std::string& path) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return;
+    std::fprintf(f, "P6\n%d %d\n255\n", r.width(), r.height());
+    const uint32_t* p = r.pixels();
+    for (int i = 0; i < r.width() * r.height(); ++i) {
+        unsigned char rgb[3] = {static_cast<unsigned char>(p[i] >> 16), static_cast<unsigned char>(p[i] >> 8),
+                                static_cast<unsigned char>(p[i])};
+        std::fwrite(rgb, 1, 3, f);
+    }
+    std::fclose(f);
+}
+
+static double luma_sum(const Renderer& r) {
+    double s = 0;
+    const uint32_t* p = r.pixels();
+    for (int i = 0; i < r.width() * r.height(); ++i) {
+        s += ((p[i] >> 16) & 255) + ((p[i] >> 8) & 255) + (p[i] & 255);
+    }
+    return s / 255.0;
+}
+
+struct Signal {
+    double rate = 44100.0;
+    long long pos = 0;
+    int scene = 0;
+    // Fills n samples of 2..3 channels.
+    void fill(int n, std::vector<float>* ch) {
+        for (int c = 0; c < 3; ++c) ch[c].resize(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i, ++pos) {
+            const double t = pos / rate;
+            double x = 0, y = 0, z = 1;
+            if (scene == 0) {  // Lissajous
+                x = 0.7 * std::sin(2 * 3.14159265 * 220.0 * t);
+                y = 0.7 * std::sin(2 * 3.14159265 * 330.0 * t + 0.6);
+            } else if (scene == 1) {  // star / rose
+                const double a = 2 * 3.14159265 * 110.0 * t;
+                const double rr = 0.8 * std::cos(5.0 * a / 2.0);
+                x = rr * std::cos(a);
+                y = rr * std::sin(a);
+            } else if (scene == 2) {  // 440Hz sine for sweep mode
+                x = 0.6 * std::sin(2 * 3.14159265 * 440.0 * t);
+                y = x;
+            } else if (scene == 3) {  // square-ish figure, sharp corners + blanking via z
+                const double ph = std::fmod(t * 55.0, 1.0);
+                const double side = ph * 4.0;
+                const int s = static_cast<int>(side);
+                const double f = side - s;
+                const double cx[4] = {-0.6, 0.6, 0.6, -0.6}, cy[4] = {-0.6, -0.6, 0.6, 0.6};
+                const int n2 = (s + 1) & 3;
+                x = cx[s & 3] + (cx[n2] - cx[s & 3]) * f;
+                y = cy[s & 3] + (cy[n2] - cy[s & 3]) * f;
+                z = f < 0.5 ? 1.0 : 0.25;
+            }
+            ch[0][static_cast<size_t>(i)] = static_cast<float>(x);
+            ch[1][static_cast<size_t>(i)] = static_cast<float>(y);
+            ch[2][static_cast<size_t>(i)] = static_cast<float>(z);
+        }
+    }
+};
+
+static void run_scene(const char* name, Settings s, int scene, int W, int H, int frames,
+                      double rate = 44100.0, double* msPerFrame = nullptr) {
+    Renderer r;
+    std::vector<uint8_t> smudge(256 * 256);
+    if (FILE* f = std::fopen("../src/smudge_256.bin", "rb")) {
+        if (std::fread(smudge.data(), 1, smudge.size(), f) == smudge.size()) {
+            r.set_smudge_texture(smudge.data(), 256, 256);
+        }
+        std::fclose(f);
+    }
+    r.set_settings(s);
+    r.resize(W, H);
+    Signal sig;
+    sig.rate = rate;
+    sig.scene = scene;
+    std::vector<float> ch[3];
+    const int n = static_cast<int>(rate / 60.0);
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < frames; ++i) {
+        sig.fill(n, ch);
+        const float* ptrs[3] = {ch[0].data(), ch[1].data(), ch[2].data()};
+        r.render(ptrs, 3, n, rate, 1.0 / 60.0);
+    }
+    const auto t1 = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count() / frames;
+    if (msPerFrame) *msPerFrame = ms;
+    write_ppm(r, std::string("/tmp/sosci_") + name + ".ppm");
+    std::printf("%-16s %dx%d  %.2f ms/frame  luma=%.1f energy=%.3f\n", name, r.width(), r.height(), ms,
+                luma_sum(r), r.stored_energy());
+}
+
+int main() {
+    // --- Settings round trip --------------------------------------------
+    {
+        Settings a;
+        a.persistence = 2.25f; a.hue = 200; a.sweep = true; a.overlay = kOverlaySmudgedGraticule;
+        a.mode = kModeXYZ; a.resolution = 768; a.triggerSlope = 1;
+        const auto blob = a.serialize();
+        Settings b;
+        CHECK(Settings::deserialize(blob.data(), blob.size(), b), "deserialize");
+        CHECK(b.persistence == 2.25f && b.hue == 200 && b.sweep && b.overlay == kOverlaySmudgedGraticule &&
+                  b.mode == kModeXYZ && b.resolution == 768 && b.triggerSlope == 1, "round trip values");
+        Settings c;
+        CHECK(!Settings::deserialize(blob.data(), 3, c), "short blob rejected");
+        Settings d;
+        d.intensity = 1e9f; d.focus = -5; d.mode = 77;
+        d.sanitize();
+        CHECK(d.intensity == 50.0f && d.focus == 0.3f && d.mode == kModeXYRGB, "sanitize");
+    }
+
+    // --- Upsampler: DC preserved, smooth sine reconstructed -------------
+    {
+        LanczosUpsampler up;
+        std::vector<float> in(400), out;
+        for (int i = 0; i < 400; ++i) in[static_cast<size_t>(i)] = std::sin(2 * 3.14159265 * i / 40.0);
+        up.process(in.data(), 200, out);
+        up.process(in.data() + 200, 200, out);
+        CHECK(out.size() == (400 - 8) * 6, "upsampler output count %zu", out.size());
+        // Output m corresponds to input position m/6; check against the sine.
+        double maxErr = 0;
+        for (size_t m = 100; m < out.size() - 100; ++m) {
+            const double ref = std::sin(2 * 3.14159265 * (m / 6.0) / 40.0);
+            maxErr = std::max(maxErr, std::fabs(out[m] - ref));
+        }
+        CHECK(maxErr < 0.01, "upsampler error %.4f", maxErr);
+    }
+
+    Settings base;
+    double ms = 0;
+
+    run_scene("lissajous", base, 0, 512, 512, 90, 44100.0, &ms);
+    CHECK(ms < 25.0, "512 lissajous too slow: %.1f ms", ms);
+
+    Settings sweep = base;
+    sweep.sweep = true; sweep.sweepMs = 10.0f; sweep.persistence = 1.0f;
+    run_scene("sweep", sweep, 2, 640, 360, 90);
+
+    Settings gratS = base;
+    gratS.overlay = kOverlaySmudgedGraticule; gratS.ambient = 1.0f; gratS.noise = 0.2f;
+    run_scene("smudge_grat", gratS, 1, 512, 512, 90);
+
+    Settings xyz = base;
+    xyz.mode = kModeXYZ; xyz.hue = 20; xyz.glow = 0.5f; xyz.persistence = 1.5f;
+    run_scene("xyz_square", xyz, 3, 512, 512, 120);
+
+    Settings hd = base;
+    hd.hue = 200; hd.focus = 2.0f; hd.overlay = kOverlayGraticule;
+    run_scene("wide_grat", hd, 0, 960, 540, 90, 48000.0, &ms);
+
+    Settings big = base;
+    big.resolution = 1024;
+    run_scene("res1024_96k", big, 1, 1024, 1024, 60, 96000.0, &ms);
+    std::printf("   (1024^2 @96kHz: %.1f ms/frame)\n", ms);
+
+    // --- Brightness invariants ------------------------------------------
+    {
+        Settings dim = base; dim.intensity = 1.0f;
+        Settings bright = base; bright.intensity = 20.0f;
+        Renderer a, b;
+        a.set_settings(dim); b.set_settings(bright);
+        a.resize(256, 256); b.resize(256, 256);
+        Signal sig; std::vector<float> ch[3];
+        for (int i = 0; i < 40; ++i) {
+            sig.fill(735, ch);
+            const float* p[3] = {ch[0].data(), ch[1].data(), ch[2].data()};
+            a.render(p, 3, 735, 44100.0, 1.0 / 60.0);
+            b.render(p, 3, 735, 44100.0, 1.0 / 60.0);
+        }
+        CHECK(luma_sum(b) > luma_sum(a) * 1.5, "intensity should brighten: %.1f vs %.1f", luma_sum(a), luma_sum(b));
+    }
+
+    // --- Persistence: image fades to black and the renderer goes idle ----
+    {
+        Settings s = base; s.persistence = 0.0f;
+        Renderer r; r.set_settings(s); r.resize(256, 256);
+        Signal sig; std::vector<float> ch[3];
+        for (int i = 0; i < 30; ++i) {
+            sig.fill(735, ch);
+            const float* p[3] = {ch[0].data(), ch[1].data(), ch[2].data()};
+            r.render(p, 3, 735, 44100.0, 1.0 / 60.0);
+        }
+        const double lit = luma_sum(r);
+        CHECK(lit > 50.0, "scene should be visible: %.1f", lit);
+        int produced = 0;
+        for (int i = 0; i < 600; ++i) produced += r.render(nullptr, 0, 0, 44100.0, 1.0 / 60.0) ? 1 : 0;
+        CHECK(luma_sum(r) < 0.5, "should fade to black, got %.2f", luma_sum(r));
+        CHECK(produced < 600 && produced > 5, "renderer should go idle, produced=%d", produced);
+        CHECK(r.stored_energy() == 0.0f, "energy flushed");
+    }
+
+    // --- Garbage input must not crash ------------------------------------
+    {
+        Renderer r; r.resize(200, 120);
+        std::vector<float> a(500), b(500);
+        for (size_t i = 0; i < 500; ++i) {
+            a[i] = (i % 7 == 0) ? NAN : (i % 11 == 0 ? INFINITY : 1e9f * std::sin(i * 0.3f));
+            b[i] = -a[i];
+        }
+        const float* p[2] = {a.data(), b.data()};
+        for (int i = 0; i < 5; ++i) r.render(p, 2, 500, 44100.0, 1.0 / 60.0);
+        r.render(p, 1, 2, 8000.0, 0.5);
+        r.render(p, 2, 1, 44100.0, 0.016);
+        CHECK(r.width() > 0, "survived garbage");
+    }
+
+    // --- Tiny and odd window sizes ---------------------------------------
+    for (int w : {1, 17, 40, 3000}) {
+        Renderer r; r.resize(w, 33);
+        std::vector<float> a(735, 0.3f), b(735, -0.2f);
+        const float* p[2] = {a.data(), b.data()};
+        r.render(p, 2, 735, 44100.0, 1.0 / 60.0);
+        CHECK(r.width() >= 16 && r.height() >= 16, "size %d", w);
+    }
+
+    std::printf(g_failures ? "\n%d FAILURES\n" : "\nALL CHECKS PASSED\n", g_failures);
+    return g_failures ? 1 : 0;
+}

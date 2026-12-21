@@ -1,0 +1,239 @@
+
+name: Build foobar2000 component
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Official foobar2000 SDK baseline for foobar2000 v2.24.x x86.
+  SDK_VERSION: "2025-03-07"
+  SDK_SHA256: "ccda3c5840e66e0e28a7e4fe36407c4e78581aa30c40c362a188fcbaae799a3e"
+  # The SDK helpers require WTL, which is neither in the SDK nor in Visual Studio.
+  WTL_VERSION: "10.1.0"
+
+jobs:
+  build-win32:
+    name: Build Release | Win32
+    runs-on: windows-2022
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      # The project sets UseOfMfc=false, which leaves ATL's headers off MSVC's
+      # default search path, so locate them and hand them to the build below.
+      - name: Locate Visual Studio ATL headers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = (& $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property installationPath).Trim()
+          if (-not $vsPath) {
+            throw "Visual Studio was not found on this runner."
+          }
+
+          $toolset = Get-ChildItem -Path (Join-Path $vsPath "VC\Tools\MSVC") -Directory |
+            Sort-Object { [version]$_.Name } -Descending |
+            Where-Object { Test-Path (Join-Path $_.FullName "atlmfc\include\atlbase.h") } |
+            Select-Object -First 1
+          if (-not $toolset) {
+            throw "ATL headers (atlmfc\include\atlbase.h) were not found in the Visual Studio installation."
+          }
+
+          $atlInclude = Join-Path $toolset.FullName "atlmfc\include"
+          $atlLib = Join-Path $toolset.FullName "atlmfc\lib\x86"
+          Write-Host "Using ATL headers from: $atlInclude"
+          "ATL_INCLUDE=$atlInclude" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if (Test-Path $atlLib) {
+            "ATL_LIB=$atlLib" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Download WTL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $version = $env:WTL_VERSION
+          # A .nupkg is a zip archive; use the .zip extension so Expand-Archive accepts it.
+          $archive = Join-Path $env:RUNNER_TEMP "wtl.$version.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "wtl"
+          $url = "https://api.nuget.org/v3-flatcontainer/wtl/$version/wtl.$version.nupkg"
+
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
+          if ((Get-Item $archive).Length -lt 10000) {
+            throw "NuGet returned an unexpectedly small WTL package."
+          }
+
+          if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+
+          # NuGet publishes no checksum for this package, so check its identity instead.
+          $nuspec = Get-ChildItem -Path $extract -Filter "*.nuspec" | Select-Object -First 1
+          if (-not $nuspec) {
+            throw "WTL package did not contain its .nuspec metadata."
+          }
+          [xml]$metadata = Get-Content -Path $nuspec.FullName
+          $id = [string]$metadata.package.metadata.id
+          $packageVersion = [string]$metadata.package.metadata.version
+          if ($id -ne "wtl" -or $packageVersion -ne $version) {
+            throw "Unexpected NuGet package identity: $id $packageVersion"
+          }
+
+          $atlApp = Get-ChildItem -Path $extract -Filter "atlapp.h" -Recurse | Select-Object -First 1
+          if (-not $atlApp) {
+            throw "WTL package did not contain atlapp.h."
+          }
+
+          $wtlInclude = $atlApp.Directory.FullName
+          Write-Host "Using WTL $version headers from: $wtlInclude"
+          "WTL_INCLUDE=$wtlInclude" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Download and verify foobar2000 SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $version = $env:SDK_VERSION
+          $url = "https://www.foobar2000.org/downloads/SDK-$version.7z"
+          $archive = Join-Path $env:RUNNER_TEMP "foobar2000-sdk-$version.7z"
+          $sdkDirectory = Join-Path $env:GITHUB_WORKSPACE "lib\foobar2000_sdk"
+
+          Write-Host "Downloading SDK $version..."
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 5
+
+          $actual = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:SDK_SHA256) {
+            throw "SDK checksum mismatch. Expected $($env:SDK_SHA256), got $actual"
+          }
+
+          $sevenZip = (Get-Command "7z.exe" -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip) {
+            $sevenZip = @(
+              "$env:ProgramFiles\7-Zip\7z.exe",
+              "${env:ProgramFiles(x86)}\7-Zip\7z.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $sevenZip) {
+            throw "7-Zip was not found on the Windows runner."
+          }
+
+          # Keep the placeholder file the repository tracks; replace everything else.
+          Get-ChildItem -Path $sdkDirectory -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne "PLACE_FOOBAR2000_SDK_HERE.txt" } |
+            Remove-Item -Recurse -Force
+          New-Item -ItemType Directory -Path $sdkDirectory -Force | Out-Null
+
+          & $sevenZip x $archive "-o$sdkDirectory" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            throw "7-Zip failed with exit code $LASTEXITCODE"
+          }
+
+          # Everything foo_sosci.vcxproj needs from the SDK.
+          $required = @(
+            "foobar2000\SDK\foobar2000_SDK.vcxproj",
+            "foobar2000\helpers\foobar2000_sdk_helpers.vcxproj",
+            "foobar2000\foobar2000_component_client\foobar2000_component_client.vcxproj",
+            "foobar2000\shared\shared-Win32.lib",
+            "pfc\pfc.vcxproj",
+            "libPPUI\libPPUI.vcxproj"
+          )
+          foreach ($relative in $required) {
+            if (-not (Test-Path (Join-Path $sdkDirectory $relative))) {
+              throw "SDK extraction is missing $relative"
+            }
+          }
+
+      - name: Build component
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          if (-not $env:ATL_INCLUDE) { throw "ATL_INCLUDE was not set by the ATL setup step." }
+          if (-not $env:WTL_INCLUDE) { throw "WTL_INCLUDE was not set by the WTL setup step." }
+
+          # ATL and WTL are not on MSVC's default include path here. INCLUDE covers
+          # the compiler; CL covers every project MSBuild pulls in via references.
+          $env:INCLUDE = "$env:WTL_INCLUDE;$env:ATL_INCLUDE;$env:INCLUDE"
+          $env:CL = "/I`"$env:WTL_INCLUDE`" /I`"$env:ATL_INCLUDE`" $env:CL"
+          if ($env:ATL_LIB) { $env:LIB = "$env:ATL_LIB;$env:LIB" }
+
+          # Build the project, not the .sln. When MSBuild builds a solution it drops
+          # Configuration/Platform for referenced projects that are not in that
+          # solution, so the SDK libraries (pfc, foobar2000_SDK, ...) came out as
+          # Debug and failed to link against this Release component. Building the
+          # .vcxproj directly lets Configuration=Release / Platform=Win32 flow into
+          # every referenced SDK project. SolutionDir is set by hand because the
+          # projects use it for their output folders (out\Release\ for the DLL).
+          # WholeProgramOptimization is switched off for the component and the SDK
+          # libraries alike: the SDK projects mix the v142 and v143 toolsets, and
+          # linking /GL objects from different compiler builds fails with C1047.
+          $solutionDir = (Get-Location).Path.TrimEnd('\') + '\'
+
+          msbuild .\foo_sosci.vcxproj `
+            /m /nologo /v:minimal `
+            /p:Configuration=Release /p:Platform=Win32 `
+            "/p:SolutionDir=$solutionDir" `
+            /p:WholeProgramOptimization=false `
+            /fl "/flp:logfile=msbuild.log;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Package component
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $dll = Join-Path $env:GITHUB_WORKSPACE "out\Release\foo_sosci.dll"
+          if (-not (Test-Path $dll)) {
+            Get-ChildItem (Join-Path $env:GITHUB_WORKSPACE "out") -Recurse -ErrorAction SilentlyContinue
+            throw "Build completed without producing foo_sosci.dll"
+          }
+
+          $staging = Join-Path $env:GITHUB_WORKSPACE "package"
+          New-Item -ItemType Directory -Path $staging -Force | Out-Null
+          Copy-Item $dll -Destination $staging -Force
+
+          # A .fb2k-component is a zip with the DLL at its root. Build it as .zip
+          # (Compress-Archive insists on that extension), then rename it.
+          $zip = Join-Path $staging "foo_sosci.zip"
+          $component = Join-Path $staging "foo_sosci.fb2k-component"
+          Compress-Archive -LiteralPath $dll -DestinationPath $zip -CompressionLevel Optimal -Force
+          Move-Item -Path $zip -Destination $component -Force
+
+          Write-Host "Created $component"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: foo_sosci-win32
+          path: |
+            package/foo_sosci.fb2k-component
+            package/foo_sosci.dll
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: msbuild-log
+          path: msbuild.log
+          if-no-files-found: ignore
