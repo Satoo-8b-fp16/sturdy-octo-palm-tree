@@ -28,8 +28,8 @@ Everything runs on the CPU (no OpenGL needed): the renderer is plain portable C+
 
 * The beam is prefiltered by the pixel footprint so thin beams do not shimmer at the lower
   internal resolution (default 512 px on the long side; selectable up to 1024).
-* Graticule: sosci only shows it through ambient light; here it is also drawn faintly at
-  ambient 0.
+* Graticule: as in sosci, the grid lines slightly darken the ambient light, so they are only
+  visible when Ambient is above 0.
 * Not ported: the "Real" and "Vector display" hardware overlays, the effects stack (smooth,
   stereo, ...), the 3D/object/Lua/audio-file features of the full osci-render app, and the
   transparent window mode.

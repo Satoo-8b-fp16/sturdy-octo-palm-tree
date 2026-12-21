@@ -924,9 +924,6 @@ void Renderer::finish() {
     const float lineSat = s.lineSaturation;
     const float noiseAmt = s.noise / 5.0f;
     const float ambient = exposure * std::max(s.ambient, 0.0f);
-    const bool graticule = s.overlay == kOverlayGraticule || s.overlay == kOverlaySmudgedGraticule;
-    const bool smudged = s.overlay == kOverlaySmudged || s.overlay == kOverlaySmudgedGraticule;
-    (void)smudged;
 
     float beam[3];
     hue_to_rgb(s.hue, beam);
@@ -1023,11 +1020,6 @@ void Renderer::finish() {
                 const float ambientMask = 0.15f + 0.85f * clampf(sg, 0.0f, 1.0f);
                 const float masked = ambientMask * (1.0f - 0.15f * gridMask);
                 for (int k = 0; k < 3; ++k) col[k] += ambient * masked * bgCol[k];
-            }
-            if (graticule && m_grid[idx]) {
-                // Not in sosci: its graticule only shows through ambient light.
-                // A faint fixed trace keeps the overlay usable at ambient = 0.
-                for (int k = 0; k < 3; ++k) col[k] = std::max(col[k], bgCol[k] * 0.12f);
             }
             if (noiseAmt > 0.0f) {
                 const float seed = (x + 0.5f) * 0.01f * 12.9898f + (m_h - y - 0.5f) * 0.01f * 78.233f + rnd * 100.0f;
