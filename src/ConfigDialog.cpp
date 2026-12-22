@@ -80,6 +80,7 @@ void CConfigDialog::BuildParams()
     FSLIDER(L"Overexposure", 0, 0.0, 1.0, 2, overexposure);
     FSLIDER(L"Noise", 0, 0.0, 1.0, 2, noise);
     FSLIDER(L"Ambient light", 0, 0.0, 5.0, 2, ambient);
+    FSLIDER(L"Device edge light (Real/Vector)", 0, 0.0, 5.0, 2, deviceLight);
     header(L"Colour", 0);
     FSLIDER(L"Beam hue", 0, 0.0, 359.0, 0, hue);
     FSLIDER(L"Beam saturation", 0, 0.0, 5.0, 2, lineSaturation);

@@ -135,15 +135,27 @@ int main() {
         const auto swBlob = sw.serialize();
         Settings swBack;
         CHECK(Settings::deserialize(swBlob.data(), swBlob.size(), swBack) && swBack.swapChannels, "swap round trip");
-        // Rebuild an old-style blob: same header, 18 floats, then 11 ints.
+        // Rebuild blobs written by older versions: 18 floats (before deviceLight) and
+        // 11 ints (before swapChannels). Newer settings must fall back to defaults.
         {
-            std::vector<uint8_t> old(blob.begin(), blob.end() - 4);
-            const size_t intsAt = 4 + 4 + 18 * 4;       // version, float count, floats
-            old[intsAt] = 11;                           // int count (little endian)
+            const size_t nf = 19, ni = 12;
+            std::vector<uint8_t> old;
+            const size_t floatsAt = 8, intCountAt = floatsAt + nf * 4, intsAt = intCountAt + 4;
+            // header + first 18 floats
+            old.assign(blob.begin(), blob.begin() + static_cast<long>(floatsAt + 18 * 4));
+            old[4] = 18;                                         // float count (little endian)
+            // int count 11 and the first 11 ints
+            const std::vector<uint8_t> ints(blob.begin() + static_cast<long>(intsAt),
+                                            blob.begin() + static_cast<long>(intsAt + 11 * 4));
+            old.push_back(11); old.push_back(0); old.push_back(0); old.push_back(0);
+            old.insert(old.end(), ints.begin(), ints.end());
+            (void)ni;
             Settings o;
-            o.swapChannels = true;                      // must be reset to the default
+            o.swapChannels = true;                               // must be reset to the default
+            o.deviceLight = 4.0f;
             CHECK(Settings::deserialize(old.data(), old.size(), o), "old blob loads");
-            CHECK(!o.swapChannels && o.persistence == 2.25f && o.resolution == 768, "old blob values");
+            CHECK(!o.swapChannels && o.deviceLight == 1.0f && o.persistence == 2.25f && o.resolution == 768,
+                  "old blob values");
         }
         Settings d;
         d.intensity = 1e9f; d.focus = -5; d.mode = 77;
@@ -213,9 +225,11 @@ int main() {
         st.sanitize();
         CHECK(st.overlay == kOverlayVectorDisplay, "overlay clamps to the last one");
         st.overlay = kOverlayReal;
-        const auto blob = st.serialize();
+        st.deviceLight = 2.5f;
+        const auto blob2 = st.serialize();
         Settings back;
-        CHECK(Settings::deserialize(blob.data(), blob.size(), back) && back.overlay == kOverlayReal, "overlay round trip");
+        CHECK(Settings::deserialize(blob2.data(), blob2.size(), back) && back.overlay == kOverlayReal &&
+                  back.deviceLight == 2.5f, "overlay + device light round trip");
 
         auto run = [&](int overlay, float ambient, bool withImages, int cw, int ch, int& outW, int& outH) {
             auto r = std::make_unique<Renderer>();
@@ -267,6 +281,33 @@ int main() {
             const double cornerDark = region(*dark, 0, 0, 8, 8, false);
             const double cornerLit = region(*lit, 0, 0, 8, 8, false);
             CHECK(beamDark > 8.0, "overlay %d: beam visible in the screen window (%.1f)", overlay, beamDark);
+            // The device edge light slider scales the glow spilling onto the bezel.
+            auto bright = [&](float gain) {
+                Settings sg;
+                sg.overlay = overlay;
+                sg.deviceLight = gain;
+                Renderer rr;
+                rr.set_device_images(kOverlayReal, realScreen.data(), 1024, realRefl.data(), 512);
+                rr.set_device_images(kOverlayVectorDisplay, vdScreen.data(), 1024, vdRefl.data(), 512);
+                rr.set_settings(sg);
+                rr.resize(400, 400);
+                const int n = 800;
+                std::vector<float> L(static_cast<size_t>(n)), R(static_cast<size_t>(n));
+                for (int f = 0; f < 30; ++f) {
+                    for (int i = 0; i < n; ++i) {
+                        const double p = 2 * 3.14159265 * (i % 400) / 400.0;
+                        L[static_cast<size_t>(i)] = static_cast<float>(0.7 * std::cos(p));
+                        R[static_cast<size_t>(i)] = static_cast<float>(0.7 * std::sin(p * 2));
+                    }
+                    const float* chn[2] = {L.data(), R.data()};
+                    rr.render(chn, 2, n, 48000.0, 1.0 / 60.0);
+                }
+                double sum = 0;
+                for (int i = 0; i < rr.width() * rr.height(); ++i) sum += (rr.pixels()[i] >> 8) & 255;
+                return sum / (rr.width() * rr.height());
+            };
+            const double g0 = bright(0.0f), g1 = bright(1.0f), g3 = bright(3.0f);
+            CHECK(g0 < g1 && g1 + 0.3 < g3, "overlay %d: device edge light scales (%.2f %.2f %.2f)", overlay, g0, g1, g3);
             CHECK(cornerLit > cornerDark + 8.0, "overlay %d: ambient light shows the device (%.1f vs %.1f)",
                   overlay, cornerLit, cornerDark);
         }

@@ -179,6 +179,7 @@ void Settings::sanitize() {
     fix(overexposure, 0.0f, 1.0f, 0.5f);
     fix(noise, 0.0f, 1.0f, 0.0f);
     fix(ambient, 0.0f, 5.0f, 0.0f);
+    fix(deviceLight, 0.0f, 5.0f, 1.0f);
     fix(hue, 0.0f, 359.0f, 125.0f);
     fix(lineSaturation, 0.0f, 5.0f, 1.0f);
     fix(screenHue, 0.0f, 359.0f, 0.0f);
@@ -201,7 +202,8 @@ std::vector<uint8_t> Settings::serialize() const {
     w.U32(kSettingsVersion);
     const float floats[] = {persistence, intensity, focus, glow, afterglow, overexposure,
                             noise, ambient, hue, lineSaturation, screenHue, screenSaturation,
-                            xScale, yScale, xOffset, yOffset, sweepMs, triggerValue};
+                            xScale, yScale, xOffset, yOffset, sweepMs, triggerValue,
+                            deviceLight};  // new floats go at the end: older blobs lack them
     w.U32(static_cast<uint32_t>(sizeof(floats) / sizeof(floats[0])));
     for (float f : floats) w.F32(f);
     const int ints[] = {triggerSource, triggerSlope, mode, overlay, resolution,
@@ -219,7 +221,7 @@ bool Settings::deserialize(const void* data, size_t size, Settings& out) {
     float* floats[] = {&s.persistence, &s.intensity, &s.focus, &s.glow, &s.afterglow,
                        &s.overexposure, &s.noise, &s.ambient, &s.hue, &s.lineSaturation,
                        &s.screenHue, &s.screenSaturation, &s.xScale, &s.yScale, &s.xOffset,
-                       &s.yOffset, &s.sweepMs, &s.triggerValue};
+                       &s.yOffset, &s.sweepMs, &s.triggerValue, &s.deviceLight};
     const uint32_t nf = r.U32();
     if (nf > 64) return false;
     for (uint32_t i = 0; i < nf; ++i) {
@@ -1227,7 +1229,7 @@ void Renderer::finish() {
                 // Light the device's own glass: screen glow haze times reflection map.
                 float haze[3];
                 bilinear_border(m_screenGlow.data(), m_ww, m_wh, su * m_ww - 0.5f, (1.0f - sv) * m_wh - 0.5f, haze);
-                const float amb = std::max(1.0f - 0.5f * s.ambient, 0.0f);
+                const float amb = std::max(1.0f - 0.5f * s.ambient, 0.0f) * s.deviceLight;
                 for (int k = 0; k < 3; ++k) {
                     wide[k] += std::max(haze[k] * m_reflection[idx * 3 + k] * amb, 0.0f);
                 }

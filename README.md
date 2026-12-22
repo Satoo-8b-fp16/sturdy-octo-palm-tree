@@ -35,7 +35,8 @@ Everything runs on the CPU (no OpenGL needed): the renderer is plain portable C+
   that fits the panel and the rest of the panel is black. The pictures are osci-render's
   `real.png`, `vector_display.png` and their reflection maps, embedded as raw RGB (screens
   resampled to 1024x1024, reflections to 512x512). At Ambient 0 only the glow on the bezel
-  shows, so raise Ambient to see the device. The screen glow haze is computed at the wide-glow
+  shows, so raise Ambient to see the device. The "Device edge light" slider (default 1 = sosci) scales the glow
+  that spills onto the bezel and glass. The screen glow haze is computed at the wide-glow
   resolution instead of 512 (it is very smooth).
 * Not ported: the effects stack (smooth,
   stereo, ...), the 3D/object/Lua/audio-file features of the full osci-render app, and the

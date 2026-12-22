@@ -50,6 +50,7 @@ struct Settings {
     float overexposure = 0.5f;   // 0..1
     float noise = 0.0f;          // 0..1
     float ambient = 0.0f;        // 0..5
+    float deviceLight = 1.0f;    // 0..5, Real / Vector display: light spilling onto the device edges
     // Colour
     float hue = 125.0f;          // 0..359
     float lineSaturation = 1.0f; // 0..5
