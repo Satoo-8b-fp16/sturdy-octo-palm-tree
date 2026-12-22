@@ -184,6 +184,8 @@ void Settings::sanitize() {
     fix(lineSaturation, 0.0f, 5.0f, 1.0f);
     fix(screenHue, 0.0f, 359.0f, 0.0f);
     fix(screenSaturation, 0.0f, 5.0f, 1.0f);
+    fix(smoothing, 0.0f, 1.0f, 0.0f);
+    fix(stereo, 0.0f, 1.0f, 0.0f);
     fix(xScale, -3.0f, 3.0f, 1.0f);
     fix(yScale, -3.0f, 3.0f, 1.0f);
     fix(xOffset, -1.0f, 1.0f, 0.0f);
@@ -203,7 +205,7 @@ std::vector<uint8_t> Settings::serialize() const {
     const float floats[] = {persistence, intensity, focus, glow, afterglow, overexposure,
                             noise, ambient, hue, lineSaturation, screenHue, screenSaturation,
                             xScale, yScale, xOffset, yOffset, sweepMs, triggerValue,
-                            deviceLight};  // new floats go at the end: older blobs lack them
+                            deviceLight, smoothing, stereo};  // new floats go at the end: older blobs lack them
     w.U32(static_cast<uint32_t>(sizeof(floats) / sizeof(floats[0])));
     for (float f : floats) w.F32(f);
     const int ints[] = {triggerSource, triggerSlope, mode, overlay, resolution,
@@ -221,7 +223,7 @@ bool Settings::deserialize(const void* data, size_t size, Settings& out) {
     float* floats[] = {&s.persistence, &s.intensity, &s.focus, &s.glow, &s.afterglow,
                        &s.overexposure, &s.noise, &s.ambient, &s.hue, &s.lineSaturation,
                        &s.screenHue, &s.screenSaturation, &s.xScale, &s.yScale, &s.xOffset,
-                       &s.yOffset, &s.sweepMs, &s.triggerValue, &s.deviceLight};
+                       &s.yOffset, &s.sweepMs, &s.triggerValue, &s.deviceLight, &s.smoothing, &s.stereo};
     const uint32_t nf = r.U32();
     if (nf > 64) return false;
     for (uint32_t i = 0; i < nf; ++i) {
@@ -664,11 +666,51 @@ void Renderer::prepare_samples(const float* const* ch, int nch, int n, double sr
     float* G = m_in[4].data();
     float* B = m_in[5].data();
 
+    // Smoothing and Stereo come first in sosci's effect chain, before scale, offset and
+    // flips (SmoothEffect, StereoEffect in osci_render_core).
+    if (sr != m_effectRate) {
+        m_effectRate = sr;
+        m_stereoBuf.assign(static_cast<size_t>(std::max(0.0, 0.1 * sr)), 0.0f);
+        m_stereoHead = 0;
+    }
+    float smoothWeight = 0.0f;
+    if (s.smoothing > 0.0f) {
+        float w = std::max(s.smoothing, 0.00001f) * 0.95f;
+        const float strength = 10.0f;
+        w = std::log(strength * w + 1.0f) / std::log(strength + 1.0f);
+        smoothWeight = std::pow(w, 48000.0f / static_cast<float>(std::max(sr, 1.0)));
+    }
+    const int stereoSize = static_cast<int>(m_stereoBuf.size());
+    const int stereoOffset = static_cast<int>(
+        clampf(s.stereo / 10.0f, 0.0f, 1.0f) * static_cast<float>(stereoSize));
+
     for (int i = 0; i < n; ++i) {
         float x = (nch > 0 && ch[0]) ? sanitise_sample(ch[0][i]) : 0.0f;
         float y = (nch > 1 && ch[1]) ? sanitise_sample(ch[1][i]) : x;
         if (s.swapChannels) std::swap(x, y);
-        Z[i] = (nch > 2 && ch[2]) ? sanitise_sample(ch[2][i]) : 1.0f;
+        float z = (nch > 2 && ch[2]) ? sanitise_sample(ch[2][i]) : 1.0f;
+        {
+            float in[3] = {x, y, z};
+            if (!m_smoothInit || smoothWeight <= 0.0f) {
+                for (int k = 0; k < 3; ++k) m_smooth[k] = in[k];
+                m_smoothInit = true;
+            } else {
+                for (int k = 0; k < 3; ++k) {
+                    m_smooth[k] = smoothWeight * m_smooth[k] + (1.0f - smoothWeight) * in[k];
+                }
+            }
+            x = m_smooth[0];
+            y = m_smooth[1];
+            z = m_smooth[2];
+        }
+        if (stereoSize > 0) {
+            if (++m_stereoHead >= stereoSize) m_stereoHead = 0;
+            m_stereoBuf[static_cast<size_t>(m_stereoHead)] = y;
+            int readHead = m_stereoHead - stereoOffset;
+            if (readHead < 0) readHead += stereoSize;
+            y = m_stereoBuf[static_cast<size_t>(readHead)];
+        }
+        Z[i] = z;
         R[i] = (nch > 3 && ch[3]) ? sanitise_sample(ch[3][i]) : -1.0f;
         G[i] = (nch > 4 && ch[4]) ? sanitise_sample(ch[4][i]) : -1.0f;
         B[i] = (nch > 5 && ch[5]) ? sanitise_sample(ch[5][i]) : -1.0f;

@@ -106,6 +106,8 @@ void CConfigDialog::BuildParams()
           [](S& s, double v) { s.resolution = kResolutions[std::clamp(static_cast<int>(v), 0, 4)]; });
 
     header(L"Signal", 1);
+    FSLIDER(L"Smoothing", 1, 0.0, 1.0, 2, smoothing);
+    FSLIDER(L"Stereo (Y delay)", 1, 0.0, 1.0, 2, stereo);
     FSLIDER(L"X scale", 1, -3.0, 3.0, 2, xScale);
     FSLIDER(L"Y scale", 1, -3.0, 3.0, 2, yScale);
     FSLIDER(L"X offset", 1, -1.0, 1.0, 2, xOffset);

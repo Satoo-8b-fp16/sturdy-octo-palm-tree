@@ -57,6 +57,8 @@ struct Settings {
     float screenHue = 0.0f;      // 0..359
     float screenSaturation = 1.0f; // 0..5
     // Signal
+    float smoothing = 0.0f;      // 0..1, low-pass on the signal (sosci Smoothing)
+    float stereo = 0.0f;         // 0..1, delays Y against X (sosci Stereo), up to 10 ms
     float xScale = 1.0f;         // -3..3
     float yScale = 1.0f;
     float xOffset = 0.0f;        // -1..1
@@ -177,6 +179,13 @@ private:
     // Realistic overlays: blue channel, reflection map (canvas size), the
     // screen-space glow haze (wide-glow size) and the screen luma as seen by the
     // beam (canvas size, through the screen window transform).
+    // Signal effects (smoothing low-pass state, stereo delay line).
+    float m_smooth[3] = {0, 0, 0};
+    bool m_smoothInit = false;
+    std::vector<float> m_stereoBuf;
+    int m_stereoHead = 0;
+    double m_effectRate = 0.0;
+
     std::vector<float> m_screenB, m_reflection, m_screenGlow, m_lumaMap;
     struct DeviceImage {
         const uint8_t* screen = nullptr;
