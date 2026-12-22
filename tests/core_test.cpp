@@ -136,12 +136,14 @@ int main() {
         // Rebuild an old-style blob: same header, 18 floats, then 11 ints.
         {
             std::vector<uint8_t> old(blob.begin(), blob.end() - 8);
-            const size_t intsAt = 4 + 4 + 18 * 4;       // version, float count, floats
+            const size_t intsAt = 4 + 4 + 21 * 4;       // version, float count, floats
             old[intsAt] = 11;                           // int count (little endian)
             Settings o;
             o.swapChannels = true;                      // must be reset to the default
+            o.smoothing = o.stereo = 0.5f;
             CHECK(Settings::deserialize(old.data(), old.size(), o), "old blob loads");
             CHECK(!o.swapChannels && o.persistence == 2.25f && o.resolution == 768, "old blob values");
+            CHECK(o.smoothing == 0.0f && o.stereo == 0.0f, "effects take their saved values");
         }
         Settings bs;
         bs.sweep = true; bs.beatSync = true;
@@ -187,6 +189,67 @@ int main() {
             }
         // Wide ellipse stays wide in the plain render and becomes tall when swapped.
         CHECK(tot > 1000.0 && err / tot < 0.05, "swap mirrors the image (err %.4f)", err / tot);
+    }
+
+    // --- Saved Smoothing / Stereo ----------------------------------------
+    {
+        Settings a, b;
+        a.smoothing = 0.25f;
+        a.stereo = 0.75f;
+        const auto blob = a.serialize();
+        CHECK(Settings::deserialize(blob.data(), blob.size(), b) && b.smoothing == 0.25f && b.stereo == 0.75f,
+              "smoothing + stereo round trip");
+    }
+
+    // --- Smoothing and Stereo effects ----------------------------------------
+    {
+        auto lit = [](float smoothing, float stereo, bool noisy, int& offDiag) {
+            Settings s;
+            s.smoothing = smoothing;
+            s.stereo = stereo;
+            s.glow = 0.0f;
+            Renderer r;
+            r.set_settings(s);
+            r.resize(256, 256);
+            const int n = 800;
+            std::vector<float> L(static_cast<size_t>(n)), R(static_cast<size_t>(n));
+            long total = 0;
+            offDiag = 0;
+            for (int f = 0; f < 40; ++f) {
+                for (int i = 0; i < n; ++i) {
+                    const long k = static_cast<long>(f) * n + i;
+                    float v;
+                    if (noisy) {
+                        v = (k % 2 ? 0.8f : -0.8f);      // fastest possible wobble
+                    } else {
+                        v = static_cast<float>(0.7 * std::sin(2 * 3.14159265 * 25.0 * k / 48000.0));
+                    }
+                    L[static_cast<size_t>(i)] = v;
+                    R[static_cast<size_t>(i)] = noisy ? 0.0f : v;   // mono-like: X == Y
+                }
+                const float* chn[2] = {L.data(), R.data()};
+                r.render(chn, 2, n, 48000.0, 1.0 / 60.0);
+            }
+            for (int y = 0; y < 256; ++y)
+                for (int x = 0; x < 256; ++x) {
+                    const int g = (r.pixels()[y * 256 + x] >> 8) & 255;
+                    if (g > 60) {
+                        ++total;
+                        // distance from the X == Y diagonal (screen y points down)
+                        if (std::abs((x - 128) + (y - 128)) > 12) ++offDiag;
+                    }
+                }
+            return total;
+        };
+        int od0 = 0, od1 = 0;
+        // Wobbling +-0.8 each sample: a long horizontal line, smoothed away to a dot.
+        const long wide = lit(0.0f, 0.0f, true, od0);
+        const long narrow = lit(0.9f, 0.0f, true, od1);
+        CHECK(wide > 100 && narrow * 3 < wide, "smoothing shrinks fast wobble (%ld -> %ld lit pixels)", wide, narrow);
+        // A mono-like signal (X == Y) is a diagonal line; Stereo delays Y into an ellipse.
+        lit(0.0f, 0.0f, false, od0);
+        lit(0.0f, 1.0f, false, od1);
+        CHECK(od0 < 20 && od1 > 200, "stereo opens a diagonal line into an ellipse (%d -> %d off-diagonal)", od0, od1);
     }
 
     // --- Upsampler: DC preserved, smooth sine reconstructed -------------

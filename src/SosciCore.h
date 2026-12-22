@@ -57,6 +57,8 @@ struct Settings {
     float screenHue = 0.0f;      // 0..359
     float screenSaturation = 1.0f; // 0..5
     // Signal
+    float smoothing = 0.0f;      // 0..1, low-pass on the signal (sosci Smoothing)
+    float stereo = 0.0f;         // 0..1, delays Y against X (sosci Stereo), up to 10 ms
     float xScale = 1.0f;         // -3..3
     float yScale = 1.0f;
     float xOffset = 0.0f;        // -1..1
@@ -174,6 +176,13 @@ private:
     std::vector<float> m_tight, m_tightTmp, m_wide, m_wideTmp;
     // Screen texture channels and graticule mask (1 on grid lines).
     std::vector<float> m_screenR, m_screenG;
+    // Signal effects (smoothing low-pass state, stereo delay line).
+    float m_smooth[3] = {0, 0, 0};
+    bool m_smoothInit = false;
+    std::vector<float> m_stereoBuf;
+    int m_stereoHead = 0;
+    double m_effectRate = 0.0;
+
     std::vector<uint8_t> m_grid;
     std::vector<uint8_t> m_smudge;
     int m_smudgeW = 0, m_smudgeH = 0;

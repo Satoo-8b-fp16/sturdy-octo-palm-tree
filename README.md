@@ -30,8 +30,10 @@ Everything runs on the CPU (no OpenGL needed): the renderer is plain portable C+
   internal resolution (default 512 px on the long side; selectable up to 1024).
 * Graticule: as in sosci, the grid lines slightly darken the ambient light, so they are only
   visible when Ambient is above 0.
-* Not ported: the "Real" and "Vector display" hardware overlays, the effects stack (smooth,
-  stereo, ...), the 3D/object/Lua/audio-file features of the full osci-render app, and the
+* Smoothing and Stereo are ported from osci_render_core (`SmoothEffect`, `StereoEffect`) and run
+  first, before scale, offset and flips: Smoothing is a low-pass on X, Y and Z; Stereo delays Y
+  against X by up to 10 ms, which turns a mono signal into a visible shape.
+* Not ported: the "Real" and "Vector display" hardware overlays, the other effects (rotate, wobble, ...), the 3D/object/Lua/audio-file features of the full osci-render app, and the
   transparent window mode.
 * `foobar2000` delivers the audio that was *played*; channels beyond stereo are used for the
   Z / RGB modes in the stream's channel order.
