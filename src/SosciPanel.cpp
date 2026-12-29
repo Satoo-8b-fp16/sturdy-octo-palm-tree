@@ -17,7 +17,7 @@ namespace {
     constexpr UINT kMenuUpsample = 3;
     constexpr UINT kMenuConfigure = 4;
     constexpr UINT kMenuSwap = 5;
-    constexpr UINT kMenuBeatTrigger = 6;
+    constexpr UINT kMenuBeatSync = 6;
 }
 
 sosci_panel::sosci_panel(
@@ -258,8 +258,8 @@ void sosci_panel::OnContextMenu(CWindow, CPoint point)
     if (menu == nullptr) return;
 
     AppendMenuW(menu, MF_STRING | (m_settings.sweep ? MF_CHECKED : 0), kMenuSweep, L"Sweep mode");
-    const bool beatTriggerOn = m_settings.sweep && m_settings.beatTrigger;
-    AppendMenuW(menu, MF_STRING | (beatTriggerOn ? MF_CHECKED : 0), kMenuBeatTrigger, L"Beat-triggered sweep");
+    const bool beatSyncOn = m_settings.sweep && m_settings.beatSync;
+    AppendMenuW(menu, MF_STRING | (beatSyncOn ? MF_CHECKED : 0), kMenuBeatSync, L"Beat-synced sweep");
     AppendMenuW(menu, MF_STRING | (m_settings.goniometer ? MF_CHECKED : 0), kMenuGoniometer,
                 L"Goniometer (45\u00B0 rotation)");
     AppendMenuW(menu, MF_STRING | (m_settings.swapChannels ? MF_CHECKED : 0), kMenuSwap,
@@ -277,10 +277,10 @@ void sosci_panel::OnContextMenu(CWindow, CPoint point)
     if (command == static_cast<int>(kMenuSweep)) {
         updated.sweep = !updated.sweep;
         ApplySettings(updated);
-    } else if (command == static_cast<int>(kMenuBeatTrigger)) {
+    } else if (command == static_cast<int>(kMenuBeatSync)) {
         // Turning it on also turns sweep mode on; turning it off leaves sweep.
-        updated.beatTrigger = !beatTriggerOn;
-        if (updated.beatTrigger) updated.sweep = true;
+        updated.beatSync = !beatSyncOn;
+        if (updated.beatSync) updated.sweep = true;
         ApplySettings(updated);
     } else if (command == static_cast<int>(kMenuGoniometer)) {
         updated.goniometer = !updated.goniometer;

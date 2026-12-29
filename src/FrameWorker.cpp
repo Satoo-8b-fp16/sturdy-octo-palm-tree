@@ -140,7 +140,7 @@ void FrameWorker::Run() {
         for (int c = 0; c < nch && c < 6; ++c) ptrs[c] = channels[c].data();
         const bool produced = renderer.render(ptrs, nch, frames, rate, dt);
         for (auto& v : channels) v.clear();
-        m_beatBpm.store(renderer.beat_bpm());
+        m_beatMs.store(renderer.beat_sweep_ms());
 
         if (produced) {
             {

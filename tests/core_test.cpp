@@ -144,10 +144,10 @@ int main() {
             CHECK(!o.swapChannels && o.persistence == 2.25f && o.resolution == 768, "old blob values");
         }
         Settings bs;
-        bs.sweep = true; bs.beatTrigger = true;
+        bs.sweep = true; bs.beatSync = true;
         const auto bsBlob = bs.serialize();
         Settings bsBack;
-        CHECK(Settings::deserialize(bsBlob.data(), bsBlob.size(), bsBack) && bsBack.beatTrigger, "beat trigger round trip");
+        CHECK(Settings::deserialize(bsBlob.data(), bsBlob.size(), bsBack) && bsBack.beatSync, "beat sync round trip");
         Settings d;
         d.intensity = 1e9f; d.focus = -5; d.mode = 77;
         d.sanitize();
@@ -299,18 +299,16 @@ int main() {
         }
     }
 
-    // --- Beat trigger in the renderer: the beat starts the sweep, the sweep
-    // time sets its speed ---------------------------------------------------
-    for (float sweepMs : {100.0f, 400.0f, 1000.0f}) {
-        Settings s = base; s.sweep = true; s.beatTrigger = true; s.sweepMs = sweepMs; s.persistence = 3.0f;
+    // --- Beat sync in the renderer ----------------------------------------
+    {
+        Settings s = base; s.sweep = true; s.beatSync = true; s.persistence = 3.0f;
         Renderer r; r.set_settings(s); r.resize(640, 360);
-        CHECK(r.beat_bpm() == 0.0f, "no tempo before audio");
-        const double rate = 44100.0, beat = 60.0 / 128.0, sweepS = sweepMs / 1000.0;
+        CHECK(r.beat_sweep_ms() == 0.0f, "no tempo before audio");
+        const double rate = 44100.0, beat = 60.0 / 128.0;
         const int n = 735;
         std::vector<float> a(n);
         long long pos = 0;
-        double earliest = 1.0, latest = -1.0, highest = 0.0;
-        int checked = 0;
+        double worstPhase = 0.0;
         for (int f = 0; f < 900; ++f) {
             for (int i = 0; i < n; ++i, ++pos) {
                 const double since = std::fmod(pos / rate, beat);
@@ -318,28 +316,21 @@ int main() {
             }
             const float* p[2] = {a.data(), a.data()};
             r.render(p, 2, n, rate, 1.0 / 60.0);
-            if (f < 700) continue;
-            highest = std::max(highest, r.sweep_position());
-            const double since = std::fmod(pos / rate, beat);
-            // Mid-beat, while the beam is still on screen: how long ago did it start?
-            if (since > 0.04 && since < std::min(0.9 * beat, 0.9 * sweepS)) {
-                const double lag = since - r.sweep_position() * sweepS;
-                earliest = std::min(earliest, lag);
-                latest = std::max(latest, lag);
-                ++checked;
+            // Where the beam is compared with where the music is, once locked.
+            const double beats = std::fmod(pos / rate / beat, 1.0);
+            if (f > 700) {
+                double off = r.beat_phase() - beats;
+                off -= std::floor(off + 0.5);
+                worstPhase = std::max(worstPhase, std::fabs(off));
             }
         }
-        if (sweepMs == 100.0f) write_ppm(r, "/tmp/sosci_beattrigger.ppm");
-        std::printf("beat trigger %4.0f ms: sweep starts %+.1f..%+.1f ms after the beat, reaches %.2f\n", sweepMs,
-                    1000.0 * earliest, 1000.0 * latest, highest);
-        CHECK(checked > 5, "too few frames checked: %d", checked);
-        CHECK(earliest > -0.01 && latest < 0.04, "sweep start off: %.3f..%.3f", earliest, latest);
-        if (sweepS < beat) CHECK(highest > 1.0, "a short sweep should wait off screen, reached %.2f", highest);
-        else CHECK(highest < (beat + 0.03) / sweepS, "a long sweep should restart on the beat, reached %.2f", highest);
-        CHECK(std::fabs(r.beat_bpm() - 128.0f) < 1.0f, "tempo %.1f", r.beat_bpm());
-        s.beatTrigger = false;
+        std::printf("beat sync sweep: worst phase error %.1f%% of a beat\n", 100.0 * worstPhase);
+        CHECK(worstPhase < 0.06, "sweep out of phase by %.3f", worstPhase);
+        write_ppm(r, "/tmp/sosci_beatsync.ppm");
+        CHECK(std::fabs(r.beat_sweep_ms() - 468.75f) < 5.0f, "sweep time %.1f ms", r.beat_sweep_ms());
+        s.beatSync = false;
         r.set_settings(s);
-        CHECK(r.beat_bpm() == 0.0f, "tracker dropped when off");
+        CHECK(r.beat_sweep_ms() == 0.0f, "tracker dropped when off");
     }
 
     // --- Garbage input must not crash ------------------------------------

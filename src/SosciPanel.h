@@ -38,7 +38,7 @@ public:
     // Used by the settings dialog.
     const sosci::Settings& GetSettings() const { return m_settings; }
     void ApplySettings(const sosci::Settings& settings);
-    float BeatBpm() const { return m_worker ? m_worker->BeatBpm() : 0.0f; }
+    float BeatSweepMs() const { return m_worker ? m_worker->BeatSweepMs() : 0.0f; }
 
     BEGIN_MSG_MAP_EX(sosci_panel)
         MSG_WM_PAINT(OnPaint)

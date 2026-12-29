@@ -34,8 +34,8 @@ public:
     // Called by the panel after it handled kFrameReady.
     void FrameConsumed() { m_notified.store(false); }
 
-    // Tempo from the beat detector (Renderer::beat_bpm).
-    float BeatBpm() const { return m_beatBpm.load(); }
+    // Sweep time picked by the beat detector (Renderer::beat_sweep_ms).
+    float BeatSweepMs() const { return m_beatMs.load(); }
 
 private:
     void Run();
@@ -62,5 +62,5 @@ private:
     int m_frontW = 0, m_frontH = 0;
 
     std::atomic<bool> m_notified{false};
-    std::atomic<float> m_beatBpm{0.0f};
+    std::atomic<float> m_beatMs{0.0f};
 };
