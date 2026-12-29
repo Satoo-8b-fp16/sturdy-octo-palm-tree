@@ -66,7 +66,7 @@ struct Settings {
     int triggerSource = 0;       // 0 = left, 1 = right
     int triggerSlope = 0;        // 0 = rising, 1 = falling
     bool sweep = false;
-    bool beatSync = false;       // sweep: one pass per detected beat (no level trigger)
+    bool beatTrigger = false;    // sweep: each detected beat triggers it (not the level)
     bool upsample = true;
     bool flipH = false;
     bool flipV = false;
@@ -133,13 +133,14 @@ public:
     // Total beam energy currently stored (for idle detection and tests).
     float stored_energy() const { return m_energy; }
 
-    // Beat-synced beam position, 0 = left edge to 1 = right edge.
-    double beat_phase() const { return m_beatPhase; }
+    // Beat-triggered beam position: 0 = left edge, 1 = right edge, above 1 it
+    // waits off screen for the next beat.
+    double sweep_position() const { return m_sweepPos; }
 
-    // The sweep time chosen by the beat detector, in ms; 0 when beat sync is
-    // off or no audio has arrived yet.
-    float beat_sweep_ms() const {
-        return m_beat ? static_cast<float>(m_beat->period_seconds() * 1000.0) : 0.0f;
+    // Tempo found by the beat detector; 0 when the beat trigger is off or no
+    // audio has arrived yet.
+    float beat_bpm() const {
+        return m_beat ? static_cast<float>(60.0 / m_beat->period_seconds()) : 0.0f;
     }
 
 private:
@@ -197,7 +198,11 @@ private:
     long long m_sampleCount = 0;
     long long m_lastTrigger = 0;
     std::unique_ptr<BeatClock> m_beat;
-    double m_beatPhase = 0.0;  // 0..1 across the screen
+    double m_sweepPos = 2.0;
+    // Holds X, R, G, B back by the detector's latency, so that the sweep starts
+    // with the beat itself and not just after it.
+    std::vector<float> m_preTrigger[4];
+    size_t m_prePos = 0;
 
     // Frame constants for the rasteriser.
     float m_fade = 0.0f;

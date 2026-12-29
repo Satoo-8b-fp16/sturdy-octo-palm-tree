@@ -1,7 +1,7 @@
 #pragma once
 
 // BeatClock - finds the beats in a stream of audio with BTrack, for the
-// beat-synced sweep. Portable like SosciCore.
+// beat-triggered sweep. Portable like SosciCore.
 
 #include <memory>
 

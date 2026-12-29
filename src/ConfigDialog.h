@@ -35,8 +35,8 @@ private:
         std::function<double(const sosci::Settings&)> get;
         std::function<void(sosci::Settings&, double)> set;
         int column = 0;
-        // Controls that beat sync takes over.
-        enum Role { Other, BeatSync, SweepTime, Trigger } role = Other;
+        // The beat trigger checkbox, and the level-trigger controls it replaces.
+        enum Role { Other, BeatTrigger, LevelTrigger } role = Other;
         HWND control = nullptr;
         HWND valueText = nullptr;
     };

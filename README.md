@@ -43,19 +43,22 @@ Everything runs on the CPU (no OpenGL needed): the renderer is plain portable C+
 3. Right-click the panel for quick toggles or **Configure...**; every setting applies live and
    is stored per panel.
 
-## Beat-synced sweep
+## Beat-triggered sweep
 
-Right-click the panel > **Beat-synced sweep** (or tick **Beat sync** under *Sweep* in
-Configure). One left-to-right pass then lasts one beat and restarts on it, using
-[BTrack](https://github.com/adamstark/BTrack) (vendored in `lib/BTrack`). The manual sweep
-time and the trigger settings are not used while it is on, and the dialog shows the
-detected BPM and sweep time.
+Right-click the panel > **Beat-triggered sweep** (or tick **Trigger on beat** under *Sweep*
+in Configure). Each beat found by [BTrack](https://github.com/adamstark/BTrack) (vendored in
+`lib/BTrack`) then starts one pass, in place of the level trigger. **Sweep time** still sets
+how fast the beam crosses the screen.
 
+- A sweep time shorter than the beat gives one pass, then nothing until the next beat. A
+  longer one is cut off and restarted by the next beat.
+- With a short sweep time the trace flashes once per beat; raise **Persistence** to keep it
+  visible for longer.
+- The traced signal is delayed by 16 ms (the detector's latency), so a pass begins with the
+  beat itself.
 - It needs a few seconds of music to lock on, and again after a tempo change.
-- BTrack reports tempi between 80 and 160 BPM. Outside that it picks double or half the
-  speed, so a pass covers half a beat or two beats.
-- At the default persistence only the part just drawn is visible. Raise **Persistence**
-  to about 3 to see the whole beat.
+- BTrack reports tempi between 80 and 160 BPM. Outside that it triggers at double or half
+  the speed.
 
 ## Building
 
