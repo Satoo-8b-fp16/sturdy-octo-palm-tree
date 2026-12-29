@@ -196,6 +196,7 @@ private:
     std::vector<float> m_in[6];
     std::vector<float> m_xs, m_ys, m_zs, m_rs, m_gs, m_bs;
     std::vector<float> m_tmpUp;
+    std::vector<float> m_sweepX;  // sweep positions waiting for the upsampled signal
     LanczosUpsampler m_up[6];
     double m_upRate = -1.0;
     int m_upMode = -1;

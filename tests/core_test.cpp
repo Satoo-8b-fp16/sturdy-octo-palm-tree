@@ -252,6 +252,45 @@ int main() {
         CHECK(od0 < 20 && od1 > 200, "stereo opens a diagonal line into an ellipse (%d -> %d off-diagonal)", od0, od1);
     }
 
+    // --- Sweep: upsampling must not shift the trace ----------------------
+    {
+        auto spikeColumn = [](bool upsample) {
+            Settings s;
+            s.sweep = true;
+            s.upsample = upsample;
+            s.sweepMs = 2.0f;        // 96 samples per sweep, so a small lag shows
+            s.triggerSource = 1;     // right: a pulse ahead of the spike on the left
+            s.triggerValue = 0.5f;
+            s.glow = 0.0f;
+            Renderer r;
+            r.set_settings(s);
+            r.resize(512, 512);
+            const int n = 800;
+            std::vector<float> L(static_cast<size_t>(n)), R(static_cast<size_t>(n));
+            for (int f = 0; f < 40; ++f) {
+                for (int i = 0; i < n; ++i) {
+                    const long k = (static_cast<long>(f) * n + i) % 240;
+                    const double d = (k - 50) / 4.0;
+                    L[static_cast<size_t>(i)] = static_cast<float>(0.8 * std::exp(-0.5 * d * d));
+                    R[static_cast<size_t>(i)] = (k >= 10 && k < 20) ? 1.0f : 0.0f;
+                }
+                const float* chn[2] = {L.data(), R.data()};
+                r.render(chn, 2, n, 48000.0, 1.0 / 60.0);
+            }
+            // Brightness-weighted column of the upper half of the spike.
+            double sum = 0, weight = 0;
+            for (int y = 0; y < 150; ++y)
+                for (int x = 0; x < 512; ++x) {
+                    const int g = (r.pixels()[y * 512 + x] >> 8) & 255;
+                    if (g > 20) { sum += static_cast<double>(g) * x; weight += g; }
+                }
+            return weight > 0 ? sum / weight : -1000.0;
+        };
+        const double plain = spikeColumn(false), up = spikeColumn(true);
+        CHECK(plain >= 0 && std::fabs(plain - up) < 6.0,
+              "upsampled sweep draws the spike in the same place (%.1f vs %.1f)", plain, up);
+    }
+
     // --- Upsampler: DC preserved, smooth sine reconstructed -------------
     {
         LanczosUpsampler up;

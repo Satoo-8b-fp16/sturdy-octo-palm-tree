@@ -664,6 +664,7 @@ void Renderer::prepare_samples(const float* const* ch, int nch, int n, double sr
     if (s.upsample) {
         if (!m_upOn || m_upRate != sr || m_upMode != s.mode || m_upSweep != s.sweep) {
             for (auto& u : m_up) u.reset();
+            m_sweepX.clear();
             m_upOn = true;
             m_upRate = sr;
             m_upMode = s.mode;
@@ -679,19 +680,20 @@ void Renderer::prepare_samples(const float* const* ch, int nch, int n, double sr
             m_up[5].process(bs.data(), n, m_bs);
         }
         if (s.sweep) {
-            // Keep sweep resets sharp rather than filtering across them.
+            // The beam position is not filtered, so that sweep resets stay sharp.
+            // It still has to wait for the filtered signal, which lags the input
+            // by kLobes samples: positions are queued until their signal is out.
             const int ratio = LanczosUpsampler::kRatio;
+            m_sweepX.insert(m_sweepX.end(), xs.begin(), xs.end());
             m_xs.resize(m_ys.size());
             for (size_t i = 0; i < m_xs.size(); ++i) {
-                const int index = std::min(static_cast<int>(i) / ratio, n - 1);
-                if (index < n - 1) {
-                    const float a = xs[static_cast<size_t>(index)];
-                    const float b = xs[static_cast<size_t>(index) + 1];
-                    m_xs[i] = b > a ? a + static_cast<float>(i % ratio) * (b - a) / ratio : a;
-                } else {
-                    m_xs[i] = xs[static_cast<size_t>(index)];
-                }
+                const size_t index = i / ratio;  // the queue keeps kLobes beyond this
+                const float a = m_sweepX[index];
+                const float b = m_sweepX[index + 1];
+                m_xs[i] = b > a ? a + static_cast<float>(i % ratio) * (b - a) / ratio : a;
             }
+            m_sweepX.erase(m_sweepX.begin(),
+                           m_sweepX.begin() + static_cast<std::ptrdiff_t>(m_ys.size() / ratio));
         }
     } else {
         m_upOn = false;
