@@ -55,8 +55,8 @@
       <SDLCheck>true</SDLCheck>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
-      <AdditionalIncludeDirectories>$(ProjectDir)lib\foobar2000_sdk;$(ProjectDir)lib\foobar2000_sdk\foobar2000;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)lib\foobar2000_sdk;$(ProjectDir)lib\foobar2000_sdk\foobar2000;$(ProjectDir)lib\BTrack\src;$(ProjectDir)lib\BTrack\libs\kiss_fft130;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_WINDOWS;USE_KISS_FFT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
     </ClCompile>
     <Link>
@@ -73,8 +73,8 @@
       <SDLCheck>true</SDLCheck>
       <LanguageStandard>stdcpp17</LanguageStandard>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
-      <AdditionalIncludeDirectories>$(ProjectDir)lib\foobar2000_sdk;$(ProjectDir)lib\foobar2000_sdk\foobar2000;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)lib\foobar2000_sdk;$(ProjectDir)lib\foobar2000_sdk\foobar2000;$(ProjectDir)lib\BTrack\src;$(ProjectDir)lib\BTrack\libs\kiss_fft130;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_WINDOWS;USE_KISS_FFT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
     </ClCompile>
     <Link>
@@ -91,6 +91,7 @@
     <ClInclude Include="src\FrameWorker.h" />
     <ClInclude Include="src\ConfigDialog.h" />
     <ClInclude Include="src\SosciPanel.h" />
+    <ClInclude Include="src\BeatClock.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\main.cpp" />
@@ -98,6 +99,19 @@
     <ClCompile Include="src\FrameWorker.cpp" />
     <ClCompile Include="src\ConfigDialog.cpp" />
     <ClCompile Include="src\SosciPanel.cpp" />
+    <ClCompile Include="src\BeatClock.cpp" />
+    <ClCompile Include="lib\BTrack\src\BTrack.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level1</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="lib\BTrack\src\OnsetDetectionFunction.cpp">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level1</WarningLevel>
+    </ClCompile>
+    <ClCompile Include="lib\BTrack\libs\kiss_fft130\kiss_fft.c">
+      <SDLCheck>false</SDLCheck>
+      <WarningLevel>Level1</WarningLevel>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="src\foo_sosci.rc" />

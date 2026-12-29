@@ -116,14 +116,20 @@ void CConfigDialog::BuildParams()
     BCHECK(L"Shutter sync (even brightness over a frame)", 1, shutterSync);
     header(L"Sweep (classic oscilloscope trace)", 1);
     BCHECK(L"Sweep mode", 1, sweep);
+    BCHECK(L"Beat sync (one sweep per beat)", 1, beatSync);
+    m_params.back().role = Param::BeatSync;
     FSLIDER(L"Sweep time (ms)", 1, 1.0, 1000.0, 0, sweepMs);
+    m_params.back().role = Param::SweepTime;
     FSLIDER(L"Trigger level", 1, -1.0, 1.0, 2, triggerValue);
+    m_params.back().role = Param::Trigger;
     combo(L"Trigger channel", 1, {L"Left (channel 1)", L"Right (channel 2)"},
           [](const S& s) { return static_cast<double>(s.triggerSource); },
           [](S& s, double v) { s.triggerSource = static_cast<int>(v); });
+    m_params.back().role = Param::Trigger;
     combo(L"Trigger slope", 1, {L"Rising", L"Falling"},
           [](const S& s) { return static_cast<double>(s.triggerSlope); },
           [](S& s, double v) { s.triggerSlope = static_cast<int>(v); });
+    m_params.back().role = Param::Trigger;
 
 #undef FSLIDER
 #undef BCHECK
@@ -139,6 +145,7 @@ BOOL CConfigDialog::OnInitDialog(CWindow, LPARAM)
     BuildParams();
     CreateControls();
     LoadControls();
+    SetTimer(1, 250);  // follows the detected tempo
     return TRUE;
 }
 
@@ -273,12 +280,52 @@ void CConfigDialog::LoadControls()
             break;
         }
     }
+    UpdateBeatControls();
+}
+
+// While beat sync drives the sweep, the manual sweep time and trigger controls
+// are greyed out and the sweep time shows what the detector picked.
+void CConfigDialog::UpdateBeatControls()
+{
+    const bool active = m_current.sweep && m_current.beatSync;
+    const float detected = active ? m_panel.BeatSweepMs() : 0.0f;
+    for (const Param& p : m_params) {
+        if (!p.control) continue;
+        if (p.role == Param::BeatSync) {
+            wchar_t text[96];
+            if (detected > 0.0f) {
+                swprintf_s(text, L"%s: %.0f BPM", p.label.c_str(), 60000.0 / detected);
+            } else {
+                swprintf_s(text, L"%s", p.label.c_str());
+            }
+            wchar_t old[96] = {};
+            ::GetWindowTextW(p.control, old, 96);
+            if (wcscmp(old, text) != 0) ::SetWindowTextW(p.control, text);
+        } else if (p.role == Param::SweepTime || p.role == Param::Trigger) {
+            ::EnableWindow(p.control, !active);
+        }
+        if (p.role == Param::SweepTime) {
+            const double ms = detected > 0.0f ? detected : p.get(m_current);
+            const double t = (ms - p.lo) / (p.hi - p.lo);
+            ::SendMessageW(p.control, TBM_SETPOS, TRUE,
+                           static_cast<LPARAM>(std::lround(std::clamp(t, 0.0, 1.0) * kTrackSteps)));
+            wchar_t value[32];
+            swprintf_s(value, L"%.0f", ms);
+            ::SetWindowTextW(p.valueText, value);
+        }
+    }
+}
+
+void CConfigDialog::OnTimer(UINT_PTR)
+{
+    UpdateBeatControls();
 }
 
 void CConfigDialog::Commit()
 {
     m_current.sanitize();
     m_panel.ApplySettings(m_current);
+    UpdateBeatControls();
 }
 
 LRESULT CConfigDialog::OnScroll(UINT, WPARAM, LPARAM lParam)

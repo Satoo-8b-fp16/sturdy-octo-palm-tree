@@ -184,7 +184,7 @@ std::vector<uint8_t> Settings::serialize() const {
     for (float f : floats) w.F32(f);
     const int ints[] = {triggerSource, triggerSlope, mode, overlay, resolution,
                         sweep, upsample, flipH, flipV, goniometer, shutterSync,
-                        swapChannels};
+                        swapChannels, beatSync};
     w.U32(static_cast<uint32_t>(sizeof(ints) / sizeof(ints[0])));
     for (int i : ints) w.I32(i);
     return w.bytes;
@@ -205,14 +205,14 @@ bool Settings::deserialize(const void* data, size_t size, Settings& out) {
         if (i < sizeof(floats) / sizeof(floats[0])) *floats[i] = v;
     }
     // Older blobs have 11 ints; the ones they lack keep their defaults.
-    int ints[12] = {s.triggerSource, s.triggerSlope, s.mode, s.overlay, s.resolution,
+    int ints[13] = {s.triggerSource, s.triggerSlope, s.mode, s.overlay, s.resolution,
                     s.sweep, s.upsample, s.flipH, s.flipV, s.goniometer, s.shutterSync,
-                    s.swapChannels};
+                    s.swapChannels, s.beatSync};
     const uint32_t ni = r.U32();
     if (ni > 64) return false;
     for (uint32_t i = 0; i < ni; ++i) {
         const int v = r.I32();
-        if (i < 12) ints[i] = v;
+        if (i < 13) ints[i] = v;
     }
     if (!r.ok) return false;
     s.triggerSource = ints[0];
@@ -227,6 +227,7 @@ bool Settings::deserialize(const void* data, size_t size, Settings& out) {
     s.goniometer = ints[9] != 0;
     s.shutterSync = ints[10] != 0;
     s.swapChannels = ints[11] != 0;
+    s.beatSync = ints[12] != 0;
     s.sanitize();
     out = s;
     return true;
@@ -289,6 +290,8 @@ Renderer::Renderer() {
     allocate();
 }
 
+Renderer::~Renderer() = default;
+
 void Renderer::set_settings(const Settings& s) {
     Settings next = s;
     next.sanitize();
@@ -296,6 +299,8 @@ void Renderer::set_settings(const Settings& s) {
     const bool screenChanged = next.overlay != m_settings.overlay;
     m_settings = next;
     m_settingsDirty = true;
+    // Turning beat sync off drops the tracker, so it starts afresh next time.
+    if (!(next.sweep && next.beatSync)) m_beat.reset();
     if (reallocate) {
         allocate();
     } else if (screenChanged) {
@@ -552,7 +557,26 @@ void Renderer::prepare_samples(const float* const* ch, int nch, int n, double sr
         const double triggerValue = s.triggerValue;
         bool havePrev = false;
         float prev = 0.0f;
-        for (int i = 0; i < n; ++i) {
+        const bool beatSync = s.beatSync;
+        if (beatSync && (!m_beat || m_beat->sample_rate() != std::max(8000.0, sr))) {
+            m_beat = std::make_unique<BeatClock>(sr);
+            m_beatPhase = 0.0;
+        }
+        for (int i = 0; beatSync && i < n; ++i) {
+            // The detector listens to the audio itself, before scale and flips.
+            const float left = (nch > 0 && ch[0]) ? sanitise_sample(ch[0][i]) : 0.0f;
+            const float right = (nch > 1 && ch[1]) ? sanitise_sample(ch[1][i]) : left;
+            // The beam runs at one screen width per beat and wraps by itself; each
+            // detected beat puts it where it should be by now.
+            if (m_beat->push(0.5f * (left + right))) {
+                m_beatPhase = BeatClock::kLatencySeconds / m_beat->period_seconds();
+            }
+            xs[static_cast<size_t>(i)] = static_cast<float>(m_beatPhase * 2.0 * startPoint - startPoint);
+            ys[static_cast<size_t>(i)] = X[i];
+            m_beatPhase += 1.0 / (sr * m_beat->period_seconds());
+            if (m_beatPhase >= 1.0) m_beatPhase -= 1.0;
+        }
+        for (int i = 0; !beatSync && i < n; ++i) {
             const long long position = m_sampleCount - m_lastTrigger;
             const float sweep = static_cast<float>(position * increment * 2.0 * startPoint - startPoint);
             const float cur = trig[i];

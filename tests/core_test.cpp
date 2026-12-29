@@ -135,7 +135,7 @@ int main() {
         CHECK(Settings::deserialize(swBlob.data(), swBlob.size(), swBack) && swBack.swapChannels, "swap round trip");
         // Rebuild an old-style blob: same header, 18 floats, then 11 ints.
         {
-            std::vector<uint8_t> old(blob.begin(), blob.end() - 4);
+            std::vector<uint8_t> old(blob.begin(), blob.end() - 8);
             const size_t intsAt = 4 + 4 + 18 * 4;       // version, float count, floats
             old[intsAt] = 11;                           // int count (little endian)
             Settings o;
@@ -143,6 +143,11 @@ int main() {
             CHECK(Settings::deserialize(old.data(), old.size(), o), "old blob loads");
             CHECK(!o.swapChannels && o.persistence == 2.25f && o.resolution == 768, "old blob values");
         }
+        Settings bs;
+        bs.sweep = true; bs.beatSync = true;
+        const auto bsBlob = bs.serialize();
+        Settings bsBack;
+        CHECK(Settings::deserialize(bsBlob.data(), bsBlob.size(), bsBack) && bsBack.beatSync, "beat sync round trip");
         Settings d;
         d.intensity = 1e9f; d.focus = -5; d.mode = 77;
         d.sanitize();
@@ -262,6 +267,70 @@ int main() {
         CHECK(luma_sum(r) < 0.5, "should fade to black, got %.2f", luma_sum(r));
         CHECK(produced < 600 && produced > 5, "renderer should go idle, produced=%d", produced);
         CHECK(r.stored_energy() == 0.0f, "energy flushed");
+    }
+
+    // --- Beat detection: tempo and alignment on a kick drum track -------
+    for (double rate : {44100.0, 48000.0, 96000.0, 22050.0}) {
+        for (double bpm : {90.0, 120.0, 128.0, 150.0}) {
+            BeatClock clock(rate);
+            const double beat = 60.0 / bpm;
+            const long long total = static_cast<long long>(rate * 30.0);
+            int beats = 0;
+            double worst = 0.0, sum = 0.0;
+            uint32_t seed = 1;
+            for (long long i = 0; i < total; ++i) {
+                const double t = i / rate, since = std::fmod(t, beat);
+                seed = seed * 1664525u + 1013904223u;
+                const double hiss = (static_cast<double>(seed >> 8) / 16777216.0 - 0.5) * 0.01;
+                const double kick = std::exp(-since * 30.0) * std::sin(2 * 3.14159265 * 60.0 * since);
+                if (clock.push(static_cast<float>(0.8 * kick + hiss)) && t > 12.0) {
+                    const double off = since > beat / 2 ? since - beat : since;
+                    worst = std::max(worst, std::fabs(off));
+                    sum += off;
+                    ++beats;
+                }
+            }
+            const double detected = 60.0 / clock.period_seconds();
+            std::printf("beat %6.0f Hz %3.0f BPM -> %6.2f BPM, offset mean %+5.1f ms, worst %4.1f ms\n", rate, bpm,
+                        detected, beats ? 1000.0 * sum / beats : 0.0, 1000.0 * worst);
+            CHECK(std::fabs(detected - bpm) < 1.0, "tempo %.2f, wanted %.0f", detected, bpm);
+            CHECK(std::abs(beats - static_cast<int>(18.0 / beat)) <= 1, "beat count %d", beats);
+            CHECK(worst < 0.05, "beats off by %.1f ms", 1000.0 * worst);
+        }
+    }
+
+    // --- Beat sync in the renderer ----------------------------------------
+    {
+        Settings s = base; s.sweep = true; s.beatSync = true; s.persistence = 3.0f;
+        Renderer r; r.set_settings(s); r.resize(640, 360);
+        CHECK(r.beat_sweep_ms() == 0.0f, "no tempo before audio");
+        const double rate = 44100.0, beat = 60.0 / 128.0;
+        const int n = 735;
+        std::vector<float> a(n);
+        long long pos = 0;
+        double worstPhase = 0.0;
+        for (int f = 0; f < 900; ++f) {
+            for (int i = 0; i < n; ++i, ++pos) {
+                const double since = std::fmod(pos / rate, beat);
+                a[static_cast<size_t>(i)] = static_cast<float>(0.8 * std::exp(-since * 12.0) * std::sin(2 * 3.14159265 * 60.0 * since));
+            }
+            const float* p[2] = {a.data(), a.data()};
+            r.render(p, 2, n, rate, 1.0 / 60.0);
+            // Where the beam is compared with where the music is, once locked.
+            const double beats = std::fmod(pos / rate / beat, 1.0);
+            if (f > 700) {
+                double off = r.beat_phase() - beats;
+                off -= std::floor(off + 0.5);
+                worstPhase = std::max(worstPhase, std::fabs(off));
+            }
+        }
+        std::printf("beat sync sweep: worst phase error %.1f%% of a beat\n", 100.0 * worstPhase);
+        CHECK(worstPhase < 0.06, "sweep out of phase by %.3f", worstPhase);
+        write_ppm(r, "/tmp/sosci_beatsync.ppm");
+        CHECK(std::fabs(r.beat_sweep_ms() - 468.75f) < 5.0f, "sweep time %.1f ms", r.beat_sweep_ms());
+        s.beatSync = false;
+        r.set_settings(s);
+        CHECK(r.beat_sweep_ms() == 0.0f, "tracker dropped when off");
     }
 
     // --- Garbage input must not crash ------------------------------------

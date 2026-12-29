@@ -21,6 +21,7 @@ public:
         COMMAND_ID_HANDLER_EX(IDOK, OnOk)
         COMMAND_ID_HANDLER_EX(IDCANCEL, OnCancel)
         COMMAND_ID_HANDLER_EX(IDC_RESET, OnReset)
+        MSG_WM_TIMER(OnTimer)
         COMMAND_RANGE_HANDLER_EX(IDC_PARAM_BASE, IDC_PARAM_BASE + 199, OnParamCommand)
     END_MSG_MAP()
 
@@ -34,6 +35,8 @@ private:
         std::function<double(const sosci::Settings&)> get;
         std::function<void(sosci::Settings&, double)> set;
         int column = 0;
+        // Controls that beat sync takes over.
+        enum Role { Other, BeatSync, SweepTime, Trigger } role = Other;
         HWND control = nullptr;
         HWND valueText = nullptr;
     };
@@ -50,6 +53,8 @@ private:
     void LoadControls();
     void UpdateValueText(const Param& p);
     void Commit();
+    void OnTimer(UINT_PTR timerId);
+    void UpdateBeatControls();
 
     sosci_panel& m_panel;
     const sosci::Settings m_original;

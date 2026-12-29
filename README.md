@@ -43,6 +43,20 @@ Everything runs on the CPU (no OpenGL needed): the renderer is plain portable C+
 3. Right-click the panel for quick toggles or **Configure...**; every setting applies live and
    is stored per panel.
 
+## Beat-synced sweep
+
+Right-click the panel > **Beat-synced sweep** (or tick **Beat sync** under *Sweep* in
+Configure). One left-to-right pass then lasts one beat and restarts on it, using
+[BTrack](https://github.com/adamstark/BTrack) (vendored in `lib/BTrack`). The manual sweep
+time and the trigger settings are not used while it is on, and the dialog shows the
+detected BPM and sweep time.
+
+- It needs a few seconds of music to lock on, and again after a tempo change.
+- BTrack reports tempi between 80 and 160 BPM. Outside that it picks double or half the
+  speed, so a pass covers half a beat or two beats.
+- At the default persistence only the part just drawn is visible. Raise **Persistence**
+  to about 3 to see the whole beat.
+
 ## Building
 
 CI builds on every push (`.github/workflows/build.yml`, same builder as
@@ -61,5 +75,6 @@ garbage input, and writes sample frames to `/tmp/sosci_*.ppm`.
 
 ## Licence
 
-GPL-3.0 (see `LICENSE`), as osci-render. The smudge texture `src/smudge_256.bin` is a
+GPL-3.0 (see `LICENSE`), as osci-render and BTrack. Kiss FFT is BSD
+(`lib/BTrack/libs/kiss_fft130/COPYING`). The smudge texture `src/smudge_256.bin` is a
 downsampled copy of osci-render's `noise.jpg`.

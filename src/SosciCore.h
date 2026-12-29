@@ -20,7 +20,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
+
+#include "BeatClock.h"
 
 namespace sosci {
 
@@ -63,6 +66,7 @@ struct Settings {
     int triggerSource = 0;       // 0 = left, 1 = right
     int triggerSlope = 0;        // 0 = rising, 1 = falling
     bool sweep = false;
+    bool beatSync = false;       // sweep: one pass per detected beat (no level trigger)
     bool upsample = true;
     bool flipH = false;
     bool flipV = false;
@@ -102,6 +106,7 @@ private:
 class Renderer {
 public:
     Renderer();
+    ~Renderer();
 
     void set_settings(const Settings& settings);
     const Settings& settings() const { return m_settings; }
@@ -127,6 +132,15 @@ public:
 
     // Total beam energy currently stored (for idle detection and tests).
     float stored_energy() const { return m_energy; }
+
+    // Beat-synced beam position, 0 = left edge to 1 = right edge.
+    double beat_phase() const { return m_beatPhase; }
+
+    // The sweep time chosen by the beat detector, in ms; 0 when beat sync is
+    // off or no audio has arrived yet.
+    float beat_sweep_ms() const {
+        return m_beat ? static_cast<float>(m_beat->period_seconds() * 1000.0) : 0.0f;
+    }
 
 private:
     void allocate();
@@ -182,6 +196,8 @@ private:
     // Sweep state.
     long long m_sampleCount = 0;
     long long m_lastTrigger = 0;
+    std::unique_ptr<BeatClock> m_beat;
+    double m_beatPhase = 0.0;  // 0..1 across the screen
 
     // Frame constants for the rasteriser.
     float m_fade = 0.0f;
